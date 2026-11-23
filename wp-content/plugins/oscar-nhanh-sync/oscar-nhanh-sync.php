@@ -220,7 +220,11 @@ final class Oscar_Nhanh_Sync {
                 if (!$force && $wc_id && $remote_updated_at > 0) {
                     $local_updated_at = (int)get_post_meta($wc_id, '_nhanh_updated_at', true);
                     if ($local_updated_at >= $remote_updated_at) {
-                        $skipped++;
+                        // Boss 2026-11-23: Nhanh KHÔNG bump updatedAt khi tồn kho/giá đổi.
+                        // Audit 23/11: 9 SP lệch kho (web 1-2, Nhanh 0) vì nhánh skip cũ
+                        // bỏ qua toàn bộ SP. Giờ vẫn cập nhật giá + tồn từ dữ liệu list
+                        // (đã có sẵn), chỉ bỏ phần nặng: detail, ảnh, specs.
+                        if (self::light_update($n, $wc_id)) { $updated++; } else { $skipped++; }
                         continue;
                     }
                 }
@@ -509,6 +513,36 @@ final class Oscar_Nhanh_Sync {
             'posts_per_page' => 1,
         ]);
         return $q->posts ? (int)$q->posts[0] : 0;
+    }
+
+    /**
+     * Cập nhật nhẹ cho SP đã có: chỉ giá + tồn + status, lấy từ /product/list.
+     * Dùng khi updatedAt không đổi (Nhanh không bump khi bán hàng) để tránh
+     * gọi detail/ảnh/specs mỗi lượt. Không đụng name/description/category —
+     * các trường đó đã đồng bộ ở lần upsert đầy đủ.
+     */
+    private static function light_update(array $n, int $wc_id): bool {
+        $product = wc_get_product($wc_id);
+        if (!$product) return false;
+        $prices = (array)($n['prices'] ?? []);
+        $price  = self::money($prices['retail'] ?? 0);
+        $old    = self::money($prices['old'] ?? 0);
+        if ($price > 0) {
+            if ($old > $price) {
+                $product->set_regular_price((string)$old);
+                $product->set_sale_price((string)$price);
+            } else {
+                $product->set_regular_price((string)$price);
+                $product->set_sale_price('');
+            }
+        }
+        $available = (int)($n['inventory']['available'] ?? $n['inventory']['remain'] ?? 0);
+        $product->set_manage_stock(true);
+        $product->set_stock_quantity(max(0, $available));
+        $product->set_stock_status($available > 0 ? 'instock' : 'outofstock');
+        $product->update_meta_data('_nhanh_status', (int)($n['status'] ?? 2));
+        $product->save();
+        return true;
     }
 
     private static function upsert_product(array $n): ?array {

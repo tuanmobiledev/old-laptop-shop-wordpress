@@ -186,6 +186,24 @@ function oscar_whitelist_redirect(): void
         return;
     }
 
+    // 2026-11-20: permalink bài viết đổi về /blog/%postname%/. URL gốc /<slug>/
+    // của bài viết (permalink cũ, link đã share) → 301 về /blog/<slug>/ thay vì 410.
+    if (preg_match('#^/([^/]+)/?$#', $path, $m)) {
+        $legacy = get_page_by_path($m[1], OBJECT, 'post');
+        if ($legacy instanceof WP_Post) {
+            wp_safe_redirect(home_url('/blog/' . $legacy->post_name . '/'), 301);
+            exit;
+        }
+    }
+
+    // Boss 2026-11-23: không có trang danh sách /san-pham/ — danh sách sản phẩm
+    // là mục #products trên trang chủ. 301 về "/" (không 410) để link cũ còn
+    // chuyển hướng; /#products phía server cũng chỉ là "/".
+    if (preg_match('#^/san-pham/?$#', $path)) {
+        wp_safe_redirect(home_url('/'), 301);
+        exit;
+    }
+
     // Default: URL không tồn tại → 410 Gone (không còn 302 về home).
     // Boss 2026-11-09 (GSC: "Trang có lệnh chuyển hướng" + "Soft 404"): 302 về home
     // khiến Google coi mọi URL rác (/shop/, /cart/, /tag/..., archive) là redirect

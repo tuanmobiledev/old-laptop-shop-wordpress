@@ -69,6 +69,132 @@ add_filter('wpseo_metadesc', static function ($desc) {
 }, 21);
 
 /**
+ * PDP title: tên sản phẩm trong Nhanh dài 91-160 ký tự (audit 2026-11-23), Google
+ * cắt mất phần sau. Rút về ≤65 ký tự, cắt theo ranh giới từ, giữ hãng + model + specs.
+ */
+add_filter('wpseo_title', static function ($title) {
+    if (is_admin()) {
+        return $title;
+    }
+    // PDP render qua index.php?oscar_product_id=… nên is_singular('product') có thể
+    // false; nhận diện bằng URL /san-pham/<slug>-p<id>/.
+    $uri = isset($_SERVER['REQUEST_URI']) ? strtok($_SERVER['REQUEST_URI'], '?') : '';
+    $post = null;
+    if (preg_match('#/san-pham/[a-z0-9-]+?-p(\d+)/?$#i', $uri, $m)) {
+        $post = get_post((int) $m[1]);
+    } elseif (is_singular('product')) {
+        $post = get_queried_object();
+    }
+    if (!$post instanceof WP_Post) {
+        return $title;
+    }
+    $suffix = ' - Laptop OSCAR';
+    $budget = 65 - mb_strlen($suffix);
+    $name = trim(preg_replace('/\s+/', ' ', $post->post_title));
+    if (mb_strlen($name) <= $budget) {
+        return $name . $suffix;
+    }
+    $cut = mb_substr($name, 0, $budget);
+    $cut = preg_replace('/\s+\S*$/', '', $cut); // bỏ từ bị cắt giữa chừng
+    return rtrim($cut, " -|,.") . $suffix;
+}, 23);
+
+/**
+ * Rút tên sản phẩm về ≤50 ký tự (cắt theo ranh giới từ) + hậu tố thương hiệu.
+ */
+function oscar_yf_short_product_title(): string
+{
+    $uri = isset($_SERVER['REQUEST_URI']) ? strtok($_SERVER['REQUEST_URI'], '?') : '';
+    if (!preg_match('#/san-pham/[a-z0-9-]+?-p(\d+)/?$#i', $uri, $m)) {
+        return '';
+    }
+    // p<ID> trong URL là ID sản phẩm bên Nhanh, KHÔNG phải WP post ID — phải
+    // resolve qua oscar_seo_resolve_product() (oscar-seo.php) mới ra đúng máy.
+    $name = '';
+    if (function_exists('oscar_seo_resolve_product')) {
+        $product = oscar_seo_resolve_product();
+        if ($product) {
+            $name = $product->get_name();
+        }
+    }
+    if ($name === '') {
+        $post = get_post((int) $m[1]);
+        $name = $post instanceof WP_Post ? $post->post_title : '';
+    }
+    if ($name === '') {
+        return '';
+    }
+    $suffix = ' - Laptop OSCAR';
+    $budget = 65 - mb_strlen($suffix);
+    $name = trim(preg_replace('/\s+/', ' ', $name));
+    if (mb_strlen($name) <= $budget) {
+        return $name . $suffix;
+    }
+    $cut = mb_substr($name, 0, $budget);
+    $cut = preg_replace('/\s+\S*$/', '', $cut);
+    return rtrim($cut, " -|,.") . $suffix;
+}
+
+// Yoast in <title> bằng đường riêng cho PDP (query var oscar_product_id), filter
+// wpseo_title không bắt được → chặn ở pre_get_document_title với priority cuối.
+add_filter('pre_get_document_title', static function ($title) {
+    if (is_admin()) {
+        return $title;
+    }
+    $short = oscar_yf_short_product_title();
+    return $short !== '' ? $short : $title;
+}, 99);
+
+/**
+ * Trang chủ + bài viết: title Yoast ghép vượt 65 ký tự (audit 23/11: home 73,
+ * 2 bài blog 84 và 79). PDP do filter priority 99 phía trên xử lý, ở đây bỏ qua.
+ */
+add_filter('pre_get_document_title', static function ($title) {
+    if (is_admin()) {
+        return $title;
+    }
+    if (is_front_page() || is_home()) {
+        return 'Laptop cũ & sửa chữa laptop Thủ Đức – Laptop OSCAR';
+    }
+    if (is_singular('post')) {
+        $suffix = ' | Laptop OSCAR';
+        $budget = 65 - mb_strlen($suffix);
+        $name   = trim(preg_replace('/\s+/', ' ', get_the_title()));
+        if (mb_strlen($name) <= $budget) {
+            return $name . $suffix;
+        }
+        // Ưu tiên cắt ở dấu ngắt cuối cùng (":" "–" "|" "," ".") để không lửng
+        // câu kiểu "7 điều nên kiểm"; không có thì cắt ở ranh giới từ.
+        $cut  = mb_substr($name, 0, $budget);
+        $best = 0;
+        foreach ([':', '–', '—', '|', ',', '.'] as $sep) {
+            $pos = mb_strrpos($cut, $sep);
+            if ($pos !== false && $pos > $best) {
+                $best = $pos;
+            }
+        }
+        $cut = $best >= 18
+            ? mb_substr($cut, 0, $best)
+            : preg_replace('/\s+\S*$/', '', $cut);
+        return rtrim($cut, " -|,.:–—") . $suffix;
+    }
+    return $title;
+}, 100);
+
+/**
+ * Trang chủ: description lấy tagline (50 ký tự) quá ngắn cho Google (audit 23/11).
+ */
+add_filter('wpseo_metadesc', static function ($desc) {
+    if (is_admin()) {
+        return $desc;
+    }
+    if (is_front_page() || is_home()) {
+        return 'Laptop OSCAR Thủ Đức: mua bán laptop cũ, phụ kiện và sửa chữa laptop tại Thủ Đức. Máy kiểm tra kỹ, bảo hành 6–12 tháng, hỗ trợ trả góp.';
+    }
+    return $desc;
+}, 22);
+
+/**
  * PDP fallback: KHÔNG sinh meta description từ slug nữa (2026-11-06).
  *
  * Bug: filter này trả desc kiểu "Hp Envy Laptop 17 Da0013dx Ultra 7 155h ..."

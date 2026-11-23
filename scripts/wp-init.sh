@@ -131,6 +131,17 @@ chown -R www-data:www-data /var/www/html/wp-content 2>/dev/null || true
 # ORDER MATTERS: woocommerce MUST be activated BEFORE oscar-shop-core and
 # oscar-nhanh-sync, otherwise their mu-plugin hooks fail on missing WC
 # functions (class WC_Product, WC()->session, etc.).
+# 3b. Plugin bên thứ 3 KHÔNG nằm trong repo (gitignore) — volume mới tinh sẽ thiếu
+# WooCommerce/Yoast và site chết (audit 2026-11-23). Pin đúng version prod.
+for _spec in "woocommerce:11.2.1" "wordpress-seo:28.8"; do
+  _plugin="${_spec%%:*}"
+  _ver="${_spec##*:}"
+  if [ ! -d "/var/www/html/wp-content/plugins/${_plugin}" ]; then
+    echo "[wp-init] Installing ${_plugin} ${_ver}..."
+    wp plugin install "${_plugin}" --version="${_ver}" --allow-root 2>&1 | sed "s/^/[wp-init]   ${_plugin}: /" || true
+  fi
+done
+
 echo "[wp-init] Activating Oscar plugin suite (10 plugins)..."
 for plugin in \
   woocommerce \

@@ -153,7 +153,7 @@ document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init','<?php echo esc_js($pixel_id); ?>');
 fbq('track','PageView');
 </script>
-<noscript><img height="1" width="1" style="display:none"
+<noscript><img height="1" width="1" alt="" style="display:none"
 src="https://www.facebook.com/tr?id=<?php echo esc_attr($pixel_id); ?>&amp;ev=PageView&amp;noscript=1"/></noscript>
 <!-- End Meta Pixel Code -->
     <?php

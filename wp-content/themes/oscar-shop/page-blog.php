@@ -30,6 +30,8 @@ $oscar_posts = get_posts([
 <head>
     <meta charset="<?php bloginfo('charset'); ?>">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <?php // Yoast không có description cho page /blog/ (audit 23/11) — in trực tiếp. ?>
+    <meta name="description" content="Tổng hợp bài viết về laptop cũ, đánh giá, so sánh cấu hình và mẹo sử dụng máy tại Laptop OSCAR Thủ Đức.">
     <?php wp_head(); ?>
 </head>
 <body <?php body_class('oscar-blog-archive single-post'); ?>>

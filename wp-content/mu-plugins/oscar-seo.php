@@ -175,8 +175,42 @@ function oscar_seo_product_title($title) {
     if (is_admin()) return $title;
     $product = oscar_seo_resolve_product();
     if (!$product) return $title;
-    $name = $product->get_name();
-    return $name . ' – Laptop OSCAR Thủ Đức';
+    // 2026-11-23: tên Nhanh dài 91-160 ký tự, Google cắt. Giữ ≤65 ký tự, cắt theo
+    // ranh giới từ (audit SEO 23/11: 97/97 trang sản phẩm vượt ngưỡng).
+    $suffix = ' – Laptop OSCAR';
+    $budget = 65 - mb_strlen($suffix);
+    $name   = trim(preg_replace('/\s+/', ' ', $product->get_name()));
+    if (mb_strlen($name) > $budget) {
+        $name = preg_replace('/\s+\S*$/', '', mb_substr($name, 0, $budget));
+        $name = rtrim($name, " -|,.");
+    }
+    return $name . $suffix;
+}
+
+/**
+ * H1 server-side cho SPA shell (2026-11-23).
+ *
+ * index.php render <div id="root"> rỗng (React mount mới có nội dung), nên HTML
+ * thô không có <h1> — audit 23/11: 100/103 URL thiếu h1. In h1 vào TRONG #root;
+ * createRoot() xoá sạch con của #root khi mount nên không bị trùng h1.
+ * Crawler không chạy JS vẫn thấy h1; crawler chạy JS thấy h1 của React.
+ */
+function oscar_seo_ssr_h1(): void
+{
+    if (is_admin()) {
+        return;
+    }
+    $h1 = '';
+    $product = oscar_seo_resolve_product();
+    if ($product) {
+        $h1 = $product->get_name();
+    } elseif (is_front_page()) {
+        $h1 = 'Laptop cũ, phụ kiện và sửa chữa laptop tại Thủ Đức';
+    }
+    if ($h1 === '') {
+        return;
+    }
+    echo '<h1 class="sr-only">' . esc_html($h1) . '</h1>' . "\n";
 }
 
 /**

@@ -33,6 +33,9 @@ defined('ABSPATH') || exit;
  * Inject TRONG <div id="root"> để React bundle mount sẽ replace skeleton
  * bằng <Header /> component (cùng class names → không CLS).
  */
+if (function_exists('oscar_seo_ssr_h1')) {
+    oscar_seo_ssr_h1(); // h1 server-side; createRoot() xoá khi React mount
+}
 get_template_part('template-parts/header-business');
 ?></div>
 <noscript>Bạn cần bật JavaScript để sử dụng website Laptop OSCAR Thủ Đức.</noscript>
