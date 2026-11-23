@@ -142,14 +142,12 @@ for _spec in "woocommerce:11.2.1" "wordpress-seo:28.8"; do
   fi
 done
 
-echo "[wp-init] Activating Oscar plugin suite (10 plugins)..."
+echo "[wp-init] Activating Oscar plugin suite..."
 for plugin in \
   woocommerce \
+  wordpress-seo \
   oscar-shop-core \
   oscar-nhanh-sync \
-  blog-asset-deploy \
-  blog-meta-helper \
-  blog-meta-inspector \
   blog-meta-v2 \
   cron-helper \
   deploy-v2 \
@@ -181,8 +179,9 @@ wp option update permalink_structure '/%postname%/' --allow-root
 
 # 7b. Set WC permalinks. Use --format=json (not --format=php — that flag was
 # removed in WP-CLI 2.6+). Wrap with || true because WC may not be fully ready.
+# --format=json nhận JSON, không phải chuỗi PHP serialize (bản cũ sai → luôn fail).
 wp option update woocommerce_permalinks \
-  'a:5:{s:12:"product_base";s:7:"product";s:13:"category_base";s:16:"product-category";s:8:"tag_base";s:11:"product-tag";s:14:"attribute_base";s:0:"";s:22:"use_verbose_page_rules";b:0;}' \
+  '{"product_base":"product","category_base":"product-category","tag_base":"product-tag","attribute_base":"","use_verbose_page_rules":false}' \
   --format=json --allow-root || echo "[wp-init]   (warn: WC permalinks update skipped)"
 
 # 7c. Set site title and tagline (override via env if provided)

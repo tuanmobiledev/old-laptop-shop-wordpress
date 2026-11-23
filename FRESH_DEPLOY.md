@@ -523,3 +523,19 @@ curl -s -b /tmp/c.txt -H "X-WP-Nonce: $NONCE" \
 curl -s 'https://maytinhthuduc.com/wp-json/wp/v2/posts?per_page=10' | jq 'length'
 # expect: ≥ 1
 ```
+
+## Điều kiện tiên quyết bắt buộc (kiểm 2026-11-23)
+
+1. **WP core 7.1.5** — `Dockerfile.wp` dùng base `wordpress:7.1.5-php8.3-apache`.
+   WooCommerce 11.2.1 và Yoast 28.8 đều yêu cầu WP ≥ 7.0; base 6.9 cài plugin thất bại.
+2. **Plugin bên thứ 3 không nằm trong git** — `wp-init.sh` tự cài đúng version prod
+   (woocommerce 11.2.1, wordpress-seo 28.8) khi volume trống, rồi activate cả suite.
+   Cần internet lúc boot lần đầu.
+3. **Ngoài container** — 2 timer trên host chạy nhiệm vụ định kỳ (không có trong repo):
+   - `oscar-nhanh-sync.timer` (15 phút): POST `/wp-json/oscar/v1/nhanh/sync` bằng
+     WordPress application password "oscar-sync-cron" (đọc từ Passbolt lúc chạy).
+     WP-Cron của site KHÔNG đáng tin (event đến hạn không chạy — đo 23/11).
+   - `oscar-wp-cron.timer` (15 phút): gọi `wp-cron.php?doing_wp_cron=<ts>` cho các
+     event WP khác.
+4. **Kiểm tra sync**: `GET /wp-json/oscar/v1/nhanh/status` → `last_sync_iso`
+   phải mới trong ~15 phút.
