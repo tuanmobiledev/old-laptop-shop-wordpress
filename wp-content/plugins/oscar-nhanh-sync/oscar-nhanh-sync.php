@@ -85,6 +85,24 @@ final class Oscar_Nhanh_Sync {
             'methods' => 'POST', 'callback' => [self::class, 'run_sync'],
             'permission_callback' => static fn(): bool => current_user_can('manage_woocommerce'),
         ]);
+        // Boss 2026-11-23: endpoint đọc-only để biết sync có tự chạy (cron sống?)
+        // mà không cần vào wp-admin. Không lộ token/cấu hình.
+        register_rest_route('oscar/v1', '/nhanh/status', [
+            'methods' => 'GET', 'callback' => [self::class, 'status'],
+            'permission_callback' => '__return_true',
+        ]);
+    }
+
+    public static function status(): WP_REST_Response {
+        $last = (array) get_option('oscar_nhanh_last_result', []);
+        $keep = ['created', 'updated', 'skipped', 'images_downloaded', 'specs_extracted', 'hidden', '_started_at', '_duration_ms'];
+        return new WP_REST_Response([
+            'last_sync_at'  => (int) get_option('oscar_nhanh_last_sync_at', 0),
+            'last_sync_iso' => (string) get_option('oscar_nhanh_last_product_sync', ''),
+            'last_result'   => array_intersect_key($last, array_flip($keep)),
+            'error_count'   => isset($last['errors']) ? count((array) $last['errors']) : 0,
+            'next_cron'     => (int) wp_next_scheduled('oscar_nhanh_product_sync'),
+        ]);
     }
 
     public static function run_sync(WP_REST_Request $r = null): WP_REST_Response {
@@ -308,6 +326,11 @@ final class Oscar_Nhanh_Sync {
                 'meta_key' => '_sku',
             ]);
             foreach ($locals as $lid) {
+                // Boss 2026-11-23: chỉ dọn SP do sync tạo. SP thủ công (không có
+                // _nhanh_product_id, vd 225 "Chuột không dây BT5.4") không bao giờ
+                // tồn tại trên Nhanh → nếu không chặn thì mỗi lượt full sync sẽ
+                // đưa chúng vào thùng rác.
+                if (!get_post_meta($lid, '_nhanh_product_id', true)) continue;
                 $lsku = (string) get_post_meta($lid, '_sku', true);
                 if ($lsku === '' || isset($seen_skus[$lsku])) continue;
                 wp_trash_post((int) $lid);
