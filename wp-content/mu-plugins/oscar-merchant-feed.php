@@ -63,7 +63,12 @@ function oscar_merchant_feed_output(): void
         $brand = (string) ($product->get_meta('_oscar_brand') ?: $product->get_attribute('pa_brand'));
         $is_new = has_term('laptop-moi', 'product_cat', $product->get_id());
         $is_accessory = has_term('phu-kien', 'product_cat', $product->get_id());
-        $in_stock = $product->get_stock_status() === 'instock';
+        // Boss 2026-11-23: chỉ đẩy SP còn tồn trên Nhanh. SP hết hàng làm GMC
+        // tốn lượt duyệt mà không hiển thị, nên bỏ hẳn khỏi feed.
+        if ($product->get_stock_status() !== 'instock') {
+            continue;
+        }
+        $in_stock = true;
 
         echo "  <item>\n";
         echo '    <g:id>oscar-' . (int) $product->get_id() . "</g:id>\n";
