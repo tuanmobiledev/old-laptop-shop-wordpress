@@ -77,8 +77,11 @@ function oscar_merchant_feed_output(): void
         echo '    <g:link>' . esc_url($link) . "</g:link>\n";
         echo '    <g:image_link>' . esc_url($image) . "</g:image_link>\n";
         echo '    <g:availability>' . ($in_stock ? 'in_stock' : 'out_of_stock') . "</g:availability>\n";
-        echo '    <g:price>' . (int) round($price) . " VND</g:price>\n";
-        if ($product->get_sale_price() !== '' && (float) $product->get_regular_price() > $price) {
+        // GMC: g:price là giá gốc, g:sale_price là giá đang bán và phải thấp hơn.
+        // Trước đây cả hai cùng bằng giá bán → GMC từ chối item (2026-11-26).
+        $regular = (float) $product->get_regular_price();
+        echo '    <g:price>' . (int) round($regular > $price ? $regular : $price) . " VND</g:price>\n";
+        if ($regular > $price) {
             echo '    <g:sale_price>' . (int) round($price) . " VND</g:sale_price>\n";
         }
         echo '    <g:condition>' . ($is_new ? 'new' : 'used') . "</g:condition>\n";
