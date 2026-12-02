@@ -334,6 +334,24 @@ function oscar_get_canonical_slug(int $oscar_id): string
     return $slug;
 }
 
+/**
+ * Xoá cache slug + valid-id khi sản phẩm được lưu.
+ *
+ * Trước 2026-12-02: đổi tên SP (post_name đổi) thì `oscanon_slug_<id>` vẫn giữ
+ * slug cũ tới 24h → URL canonical mới 301 ngược về slug cũ. Boss 2026-12-02:
+ * xoá transient ngay khi save thay vì chờ hết hạn.
+ */
+add_action('save_post_product', static function (int $post_id): void {
+    if (wp_is_post_revision($post_id) || wp_is_post_autosave($post_id)) {
+        return;
+    }
+    $source_id = (int) get_post_meta($post_id, '_oscar_source_id', true);
+    if ($source_id > 0) {
+        delete_transient('oscanon_slug_' . $source_id);
+        delete_transient('oscar_valid_id_' . $source_id);
+    }
+}, 20);
+
 function oscar_is_valid_oscar_id(int $oscar_id): bool
 {
     if ($oscar_id <= 0) {
