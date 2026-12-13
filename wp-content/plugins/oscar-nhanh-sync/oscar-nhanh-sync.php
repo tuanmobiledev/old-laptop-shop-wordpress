@@ -91,6 +91,121 @@ final class Oscar_Nhanh_Sync {
             'methods' => 'GET', 'callback' => [self::class, 'status'],
             'permission_callback' => '__return_true',
         ]);
+        // Public warranty lookup for the Zalo Mini App. Read-only Nhanh data,
+        // no customer fields returned. Rate-limited per IP.
+        register_rest_route('oscar/v1', '/warranty', [
+            'methods' => 'GET', 'callback' => [self::class, 'warranty_lookup'],
+            'permission_callback' => '__return_true',
+        ]);
+    }
+
+    public static function warranty_lookup(WP_REST_Request $r): WP_REST_Response {
+        if (!self::warranty_rate_ok()) {
+            return new WP_REST_Response(['error' => 'too_many_requests'], 429);
+        }
+        $serial = preg_replace('/[^A-Za-z0-9\-]/', '', (string) $r->get_param('serial'));
+        $phone = preg_replace('/\D/', '', (string) $r->get_param('phone'));
+        if (strlen($phone) === 11 && str_starts_with($phone, '84')) {
+            $phone = '0' . substr($phone, 2);
+        }
+        if ($serial === '' && !preg_match('/^0\d{9}$/', $phone)) {
+            return new WP_REST_Response(['error' => 'serial_or_phone_required'], 400);
+        }
+
+        $items = $serial !== '' ? self::warranty_by_imei($serial) : self::warranty_by_phone($phone);
+        if (is_wp_error($items)) {
+            return new WP_REST_Response(['error' => $items->get_error_message()], 502);
+        }
+        return new WP_REST_Response(['found' => (bool) $items, 'items' => $items], 200);
+    }
+
+    private static function warranty_rate_ok(): bool {
+        $key = 'oscar_warranty_rl_' . md5((string) ($_SERVER['REMOTE_ADDR'] ?? '0'));
+        $count = (int) get_transient($key);
+        if ($count >= 10) return false;
+        set_transient($key, $count + 1, 10 * MINUTE_IN_SECONDS);
+        return true;
+    }
+
+    /** @return array|WP_Error */
+    private static function warranty_by_imei(string $serial): array|WP_Error {
+        $cache_key = 'oscar_warranty_imei_' . md5($serial);
+        $cached = get_transient($cache_key);
+        if (is_array($cached)) return $cached;
+
+        $res = self::request_v3('/product/imei', [
+            'filters' => ['imei' => $serial],
+            'paginator' => ['size' => 20],
+        ]);
+        if (is_wp_error($res)) return $res;
+
+        $items = [];
+        foreach ((array) ($res['data'] ?? []) as $row) {
+            if (is_array($row)) $items[] = self::warranty_item($row, $serial);
+        }
+        set_transient($cache_key, $items, 5 * MINUTE_IN_SECONDS);
+        return $items;
+    }
+
+    /** @return array|WP_Error */
+    private static function warranty_by_phone(string $phone): array|WP_Error {
+        $res = self::request_v3('/order/list', [
+            'filters' => ['shippingAddress' => ['mobile' => $phone]],
+            'paginator' => ['size' => 10, 'sort' => ['id' => 'desc']],
+        ]);
+        if (is_wp_error($res)) return $res;
+
+        $serials = [];
+        foreach ((array) ($res['data'] ?? []) as $order) {
+            $date = (int) ($order['carrier']['deliveryAt'] ?? 0) ?: (int) ($order['info']['createdAt'] ?? 0);
+            foreach ((array) ($order['products'] ?? []) as $product) {
+                $codes = [];
+                if (!empty($product['imei'])) $codes[] = (string) $product['imei'];
+                foreach ((array) ($product['imeiCodes'] ?? []) as $code) {
+                    if (!empty($code['code'])) $codes[] = (string) $code['code'];
+                }
+                foreach (array_unique($codes) as $code) {
+                    $serials[$code] = $serials[$code] ?? $date;
+                }
+            }
+        }
+
+        $items = [];
+        foreach (array_slice($serials, 0, 10, true) as $code => $date) {
+            $found = self::warranty_by_imei($code);
+            if (is_wp_error($found)) continue;
+            foreach ($found as $item) {
+                if ($item['boughtAt'] === '' && $date) $item['boughtAt'] = wp_date('Y-m-d', $date);
+                $items[] = $item;
+            }
+        }
+        return $items;
+    }
+
+    private static function warranty_item(array $row, string $serial): array {
+        $warranty = (array) ($row['warranty'] ?? []);
+        $until = self::warranty_date((string) ($warranty['expiredDate'] ?? ''));
+        $bought = (int) ($row['activatedAt'] ?? 0) ?: (int) ($row['createdAt'] ?? 0);
+        return [
+            'serial' => (string) ($row['imei'] ?? $serial),
+            'product' => (string) ($row['product']['name'] ?? ''),
+            'boughtAt' => $bought ? wp_date('Y-m-d', $bought) : '',
+            'months' => (int) ($warranty['month'] ?? 0),
+            'warrantyUntil' => $until,
+            'active' => $until !== '' && $until >= current_time('Y-m-d'),
+        ];
+    }
+
+    /** Normalize Nhanh date (Y-m-d, d/m/Y or timestamp string) to Y-m-d. */
+    private static function warranty_date(string $raw): string {
+        $raw = trim($raw);
+        if ($raw === '') return '';
+        if (preg_match('/^\d{4}-\d{2}-\d{2}/', $raw)) return substr($raw, 0, 10);
+        if (preg_match('#^(\d{1,2})/(\d{1,2})/(\d{4})$#', $raw, $m)) {
+            return sprintf('%04d-%02d-%02d', $m[3], $m[2], $m[1]);
+        }
+        $ts = strtotime($raw);
+        return $ts ? wp_date('Y-m-d', $ts) : '';
     }
 
     public static function status(): WP_REST_Response {

@@ -77,6 +77,11 @@ final class Oscar_Shop_Core
             'callback' => [self::class, 'create_order'],
             'permission_callback' => '__return_true',
         ]);
+        register_rest_route('oscar/v1', '/zalo-webhook', [
+            'methods' => ['GET', 'POST'],
+            'callback' => [self::class, 'zalo_webhook'],
+            'permission_callback' => '__return_true',
+        ]);
         register_rest_route('oscar/v1', '/admin/session', [
             'methods' => WP_REST_Server::READABLE,
             'callback' => static fn(): WP_REST_Response => new WP_REST_Response(['authenticated' => true]),
@@ -102,6 +107,15 @@ final class Oscar_Shop_Core
             'callback' => [self::class, 'attach_product_images'],
             'permission_callback' => static fn(): bool => current_user_can('manage_woocommerce'),
         ]);
+    }
+
+    /**
+     * Zalo OA webhook. Zalo gửi sự kiện và yêu cầu trả 200 trong 2 giây.
+     * Hiện chưa dùng sự kiện nào nên chỉ xác nhận, không xử lý payload.
+     */
+    public static function zalo_webhook(): WP_REST_Response
+    {
+        return new WP_REST_Response(['ok' => true], 200);
     }
 
     public static function rest_products(WP_REST_Request $request): WP_REST_Response
