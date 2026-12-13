@@ -114,6 +114,7 @@ final class Oscar_Nhanh_Sync {
 
         $items = $serial !== '' ? self::warranty_by_imei($serial) : self::warranty_by_phone($phone);
         if (is_wp_error($items)) {
+            error_log('[oscar-warranty] ' . $items->get_error_message());
             return new WP_REST_Response(['error' => $items->get_error_message()], 502);
         }
         return new WP_REST_Response(['found' => (bool) $items, 'items' => $items], 200);
