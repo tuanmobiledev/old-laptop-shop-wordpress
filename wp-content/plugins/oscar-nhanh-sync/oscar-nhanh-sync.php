@@ -256,7 +256,10 @@ final class Oscar_Nhanh_Sync {
         if (is_wp_error($r)) return $r;
         $raw = wp_remote_retrieve_body($r);
         $decoded = json_decode($raw, true);
-        if (wp_remote_retrieve_response_code($r) !== 200 || !is_array($decoded) || (int)($decoded['code'] ?? 0) !== 1) {
+        $code = (int)($decoded['code'] ?? -1);
+        // Nhanh trả code 0 kèm data rỗng khi lọc không có kết quả — không phải lỗi.
+        $ok = $code === 1 || ($code === 0 && is_array($decoded) && array_key_exists('data', $decoded));
+        if (wp_remote_retrieve_response_code($r) !== 200 || !is_array($decoded) || !$ok) {
             $msg = is_array($decoded) ? ($decoded['messages'] ?? $decoded['errorCode'] ?? $decoded) : 'Nhanh.vn API error';
             return new WP_Error('nhanh_api', is_string($msg) ? $msg : wp_json_encode($msg), $decoded);
         }
