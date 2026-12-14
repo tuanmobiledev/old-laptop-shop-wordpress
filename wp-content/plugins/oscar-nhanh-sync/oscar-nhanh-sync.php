@@ -35,7 +35,12 @@ final class Oscar_Nhanh_Sync {
     private const LOG = 'oscar-nhanh';
 
     public static function boot(): void {
+        if (get_option('oscar_warranty_db') !== '1') {
+            self::ensure_log_table();
+            update_option('oscar_warranty_db', '1');
+        }
         add_action('rest_api_init', [self::class, 'routes']);
+        add_action('admin_post_oscar_warranty_csv', [self::class, 'export_csv']);
         add_action('oscar_nhanh_product_sync', [self::class, 'sync_products']);
         add_filter('cron_schedules', static function(array $s): array {
             $s['oscar_15_minutes'] = ['interval' => 900, 'display' => 'Moi 15 phut'];
@@ -50,6 +55,31 @@ final class Oscar_Nhanh_Sync {
         //   - woocommerce_marketplace_cron_fetch_promotions (marketplace spam)
         //   - wp_privacy_delete_old_export_files (GDPR cleanup overkill)
         add_filter('pre_update_option_cron', [self::class, 'cron_block_update'], 999);
+    }
+
+    /** Bảng log lượt tra cứu bảo hành. Tạo một lần qua option version. */
+    public static function ensure_log_table(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'oscar_warranty_lookups';
+        $charset = $wpdb->get_charset_collate();
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        dbDelta("CREATE TABLE $table (
+            id bigint unsigned NOT NULL AUTO_INCREMENT,
+            created_at datetime NOT NULL,
+            phone varchar(15) NOT NULL DEFAULT '',
+            serial varchar(64) NOT NULL DEFAULT '',
+            source varchar(10) NOT NULL DEFAULT '',
+            found tinyint NOT NULL DEFAULT 0,
+            items_count smallint NOT NULL DEFAULT 0,
+            zalo_user_id varchar(32) NOT NULL DEFAULT '',
+            display_name varchar(100) NOT NULL DEFAULT '',
+            consent tinyint NOT NULL DEFAULT 1,
+            consent_at datetime DEFAULT NULL,
+            ip_hash char(64) NOT NULL DEFAULT '',
+            PRIMARY KEY  (id),
+            KEY created_at (created_at),
+            KEY phone (phone)
+        ) $charset;");
     }
 
     /** Hooks that should never persist in WP-Cron. Edit here to allow/disallow. */
@@ -97,6 +127,73 @@ final class Oscar_Nhanh_Sync {
             'methods' => 'GET', 'callback' => [self::class, 'warranty_lookup'],
             'permission_callback' => '__return_true',
         ]);
+        // Đổi token getPhoneNumber (dùng 1 lần, 2 phút) thành SĐT.
+        register_rest_route('oscar/v1', '/zalo/phone', [
+            'methods' => 'POST', 'callback' => [self::class, 'zalo_phone'],
+            'permission_callback' => '__return_true',
+        ]);
+        register_rest_route('oscar/v1', '/warranty/logs', [
+            'methods' => 'GET', 'callback' => [self::class, 'warranty_logs'],
+            'permission_callback' => static fn(): bool => current_user_can('manage_woocommerce'),
+        ]);
+    }
+
+    /** Danh sách lượt tra cứu cho admin. CSV xuất qua admin-post.php. */
+    public static function warranty_logs(WP_REST_Request $r): WP_REST_Response {
+        global $wpdb;
+        $table = $wpdb->prefix . 'oscar_warranty_lookups';
+        $per = min(200, max(1, (int) ($r->get_param('per') ?: 50)));
+        $page = max(1, (int) ($r->get_param('page') ?: 1));
+        $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM $table");
+        $items = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM $table ORDER BY id DESC LIMIT %d OFFSET %d",
+            $per,
+            ($page - 1) * $per
+        ), ARRAY_A);
+        return new WP_REST_Response([
+            'items' => $items ?: [],
+            'total' => $total,
+            'page' => $page,
+            'per' => $per,
+            'csv_url' => wp_nonce_url(admin_url('admin-post.php?action=oscar_warranty_csv'), 'oscar_warranty_csv'),
+        ]);
+    }
+
+    /** Xuất CSV toàn bộ log (tối đa 5000 dòng gần nhất). */
+    public static function export_csv(): void {
+        if (!current_user_can('manage_woocommerce')) wp_die('Forbidden', 403);
+        check_admin_referer('oscar_warranty_csv');
+        global $wpdb;
+        $table = $wpdb->prefix . 'oscar_warranty_lookups';
+        $rows = $wpdb->get_results("SELECT id, created_at, phone, serial, source, found, items_count, zalo_user_id, display_name FROM $table ORDER BY id DESC LIMIT 5000", ARRAY_A);
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="warranty-lookups.csv"');
+        $out = fopen('php://output', 'w');
+        fputcsv($out, ['id', 'created_at', 'phone', 'serial', 'source', 'found', 'items_count', 'zalo_user_id', 'display_name']);
+        foreach ($rows as $row) fputcsv($out, $row);
+        exit;
+    }
+
+    public static function zalo_phone(WP_REST_Request $r): WP_REST_Response {
+        $code = (string) $r->get_param('code');
+        $access = (string) $r->get_param('access_token');
+        $secret = (string) (getenv('ZALO_APP_SECRET') ?: get_option('oscar_zalo_app_secret'));
+        if ($code === '' || $access === '' || $secret === '') {
+            return new WP_REST_Response(['error' => 'missing_params'], 400);
+        }
+        $res = wp_remote_get(add_query_arg([
+            'code' => $code,
+            'secret_key' => $secret,
+        ], 'https://graph.zalo.me/v2.0/me/info'), [
+            'timeout' => 8,
+            'headers' => ['access_token' => $access],
+        ]);
+        if (is_wp_error($res)) return new WP_REST_Response(['error' => 'zalo_unreachable'], 502);
+        $body = json_decode(wp_remote_retrieve_body($res), true);
+        $phone = preg_replace('/\D/', '', (string) ($body['data']['number'] ?? ''));
+        if (strlen($phone) === 11 && str_starts_with($phone, '84')) $phone = '0' . substr($phone, 2);
+        if (!preg_match('/^0\d{9}$/', $phone)) return new WP_REST_Response(['error' => 'no_phone'], 404);
+        return new WP_REST_Response(['phone' => $phone], 200);
     }
 
     public static function warranty_lookup(WP_REST_Request $r): WP_REST_Response {
@@ -117,7 +214,67 @@ final class Oscar_Nhanh_Sync {
             error_log('[oscar-warranty] ' . $items->get_error_message());
             return new WP_REST_Response(['error' => $items->get_error_message()], 502);
         }
+
+        $source = (string) $r->get_param('source');
+        if (!in_array($source, ['zalo', 'manual', 'serial'], true)) {
+            $source = $serial !== '' ? 'serial' : 'manual';
+        }
+        $log = [
+            'phone' => $phone,
+            'serial' => $serial,
+            'source' => $source,
+            'found' => $items ? 1 : 0,
+            'items_count' => count($items),
+            'zalo_user_id' => substr(preg_replace('/[^A-Za-z0-9_-]/', '', (string) $r->get_param('zalo_user_id')), 0, 32),
+            'display_name' => mb_substr(sanitize_text_field((string) $r->get_param('display_name')), 0, 100),
+        ];
+        self::log_lookup($log);
+        self::notify_telegram($log, $items);
+
         return new WP_REST_Response(['found' => (bool) $items, 'items' => $items], 200);
+    }
+
+    /** Ghi một lượt tra vào bảng log; không làm hỏng phản hồi nếu DB lỗi. */
+    private static function log_lookup(array $row): void {
+        global $wpdb;
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '0');
+        $ok = $wpdb->insert($wpdb->prefix . 'oscar_warranty_lookups', [
+            'created_at' => current_time('mysql'),
+            'phone' => (string) $row['phone'],
+            'serial' => (string) $row['serial'],
+            'source' => (string) $row['source'],
+            'found' => (int) $row['found'],
+            'items_count' => (int) $row['items_count'],
+            'zalo_user_id' => (string) $row['zalo_user_id'],
+            'display_name' => (string) $row['display_name'],
+            'consent' => 1,
+            'consent_at' => current_time('mysql'),
+            'ip_hash' => hash('sha256', $ip . 'oscar_warranty'),
+        ]);
+        if ($ok === false) error_log('[oscar-warranty] log insert failed: ' . $wpdb->last_error);
+    }
+
+    /** Báo Telegram mỗi lượt tra. Lỗi mạng không ảnh hưởng kết quả trả về. */
+    private static function notify_telegram(array $row, array $items): void {
+        $token = (string) (getenv('TG_BOT_TOKEN') ?: get_option('oscar_warranty_tg_token'));
+        $chat = (string) (getenv('TG_CHAT_ID') ?: get_option('oscar_warranty_tg_chat'));
+        if ($token === '' || $chat === '') return;
+
+        $who = $row['display_name'] !== '' ? ' · ' . $row['display_name'] : '';
+        $what = $row['phone'] !== '' ? 'Số: ' . $row['phone'] : 'Serial: ' . $row['serial'];
+        $head = sprintf("[%s] Tra cứu mới\n%s · %s%s\nKết quả: %d máy", wp_date('d/m H:i'), $what, $row['source'], $who, $row['items_count']);
+        $lines = [];
+        foreach (array_slice($items, 0, 5) as $item) {
+            $status = $item['warrantyUntil'] === '' ? 'chưa rõ hạn' : ($item['active'] ? 'còn đến ' . wp_date('d/m/Y', strtotime($item['warrantyUntil'])) : 'hết hạn ' . wp_date('d/m/Y', strtotime($item['warrantyUntil'])));
+            $lines[] = '• ' . ($item['product'] ?: 'Máy') . ' — ' . $status;
+        }
+        $text = $head . ($lines ? "\n" . implode("\n", $lines) : '');
+
+        wp_remote_post('https://api.telegram.org/bot' . $token . '/sendMessage', [
+            'timeout' => 3,
+            'blocking' => false,
+            'body' => ['chat_id' => $chat, 'text' => $text],
+        ]);
     }
 
     private static function warranty_rate_ok(): bool {
