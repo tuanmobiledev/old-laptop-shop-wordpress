@@ -150,14 +150,18 @@ final class Oscar_Nhanh_Sync {
 
     /** @return array|WP_Error */
     private static function warranty_by_phone(string $phone): array|WP_Error {
+        // Nhanh v3 không hỗ trợ sort trong paginator — lấy 20 đơn rồi tự sắp xếp.
         $res = self::request_v3('/order/list', [
             'filters' => ['shippingAddress' => ['mobile' => $phone]],
-            'paginator' => ['size' => 10, 'sort' => ['id' => 'desc']],
+            'paginator' => ['size' => 20],
         ]);
         if (is_wp_error($res)) return $res;
 
+        $orders = array_values((array) ($res['data'] ?? []));
+        usort($orders, static fn($a, $b) => (int) ($b['info']['createdAt'] ?? 0) <=> (int) ($a['info']['createdAt'] ?? 0));
+
         $serials = [];
-        foreach ((array) ($res['data'] ?? []) as $order) {
+        foreach ($orders as $order) {
             $date = (int) ($order['carrier']['deliveryAt'] ?? 0) ?: (int) ($order['info']['createdAt'] ?? 0);
             foreach ((array) ($order['products'] ?? []) as $product) {
                 $codes = [];
