@@ -114,7 +114,7 @@ export default function App() {
       setZaloStatus("trying");
       try {
         const { token } = await getPhoneNumber();
-        const { accessToken } = await getAccessToken();
+        const accessToken = String(await getAccessToken());
         const value = await exchangePhone({ code: token, accessToken, apiBase: API_BASE });
         if (cancelled) return;
 
