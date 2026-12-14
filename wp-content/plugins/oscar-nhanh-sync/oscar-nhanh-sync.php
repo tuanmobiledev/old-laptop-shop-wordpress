@@ -204,7 +204,15 @@ final class Oscar_Nhanh_Sync {
         $body = json_decode(wp_remote_retrieve_body($res), true);
         $phone = preg_replace('/\D/', '', (string) ($body['data']['number'] ?? ''));
         if (strlen($phone) === 11 && str_starts_with($phone, '84')) $phone = '0' . substr($phone, 2);
-        if (!preg_match('/^0\d{9}$/', $phone)) return new WP_REST_Response(['error' => 'no_phone'], 404);
+        if (!preg_match('/^0\d{9}$/', $phone)) {
+            $zaloError = (int) ($body['error'] ?? $body['errorCode'] ?? 0);
+            error_log('[oscar-warranty] zalo phone fail: ' . wp_json_encode([
+                'error' => $body['error'] ?? null,
+                'errorCode' => $body['errorCode'] ?? null,
+                'message' => $body['message'] ?? null,
+            ]));
+            return new WP_REST_Response(['error' => 'no_phone', 'zalo' => $zaloError], 404);
+        }
         return new WP_REST_Response(['phone' => $phone], 200);
     }
 
@@ -212,30 +220,28 @@ final class Oscar_Nhanh_Sync {
         if (!self::warranty_rate_ok()) {
             return new WP_REST_Response(['error' => 'too_many_requests'], 429);
         }
-        $rawSerial = $r->get_param('serial');
         $rawPhone = $r->get_param('phone');
-        $serial = preg_replace('/[^A-Za-z0-9\-]/', '', is_string($rawSerial) ? $rawSerial : '');
         $phone = preg_replace('/\D/', '', is_string($rawPhone) ? $rawPhone : '');
         if (strlen($phone) === 11 && str_starts_with($phone, '84')) {
             $phone = '0' . substr($phone, 2);
         }
-        if ($serial === '' && !preg_match('/^0\d{9}$/', $phone)) {
-            return new WP_REST_Response(['error' => 'serial_or_phone_required'], 400);
+        if (!preg_match('/^0\d{9}$/', $phone)) {
+            return new WP_REST_Response(['error' => 'phone_required'], 400);
         }
 
-        $items = $serial !== '' ? self::warranty_by_imei($serial) : self::warranty_by_phone($phone);
+        $items = self::warranty_by_phone($phone);
         if (is_wp_error($items)) {
             error_log('[oscar-warranty] ' . $items->get_error_message());
             return new WP_REST_Response(['error' => $items->get_error_message()], 502);
         }
 
         $source = (string) $r->get_param('source');
-        if (!in_array($source, ['zalo', 'manual', 'serial'], true)) {
-            $source = $serial !== '' ? 'serial' : 'manual';
+        if (!in_array($source, ['zalo', 'manual'], true)) {
+            $source = 'manual';
         }
         $log = [
             'phone' => $phone,
-            'serial' => $serial,
+            'serial' => '',
             'source' => $source,
             'found' => $items ? 1 : 0,
             'items_count' => count($items),

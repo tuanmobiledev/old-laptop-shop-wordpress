@@ -16,7 +16,9 @@ export async function exchangePhone({ code, accessToken, apiBase }) {
       signal: controller.signal,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.phone) throw new Error(data.error || "no_phone");
+    if (!res.ok || !data.phone) {
+      throw new Error(`${data.error || "no_phone"}${data.zalo ? `:${data.zalo}` : ""}`);
+    }
     return normalizeZaloPhone(data.phone);
   } finally {
     clearTimeout(timer);

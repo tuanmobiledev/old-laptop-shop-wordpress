@@ -8,10 +8,7 @@ const OA_ID = import.meta.env.VITE_ZALO_OA_ID || "";
 const HOTLINE = "0984.496.260";
 const POLICY_URL = "https://maytinhthuduc.com/#policy-data";
 
-const TABS = [
-  { key: "serial", label: "Số serial", hint: "Serial in trên thân máy hoặc tem bảo hành." },
-  { key: "phone", label: "Số điện thoại", hint: "Số điện thoại đã dùng khi mua tại cửa hàng." },
-];
+const PHONE_HINT = "Số điện thoại đã dùng khi mua tại cửa hàng.";
 
 async function lookup(params) {
   const query = new URLSearchParams(params).toString();
@@ -100,17 +97,14 @@ function ResultCard({ item }) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState("phone");
-  const [serial, setSerial] = useState("");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState(null);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState("");
   const [zaloStatus, setZaloStatus] = useState("idle");
+  const [zaloError, setZaloError] = useState("");
   const [zaloMeta, setZaloMeta] = useState(null);
-
-  const activeTab = TABS.find((item) => item.key === tab);
 
   useEffect(() => {
     if (!window.ZaloJavaScriptInterface) return;
@@ -145,8 +139,11 @@ export default function App() {
         setLoading(false);
         if (result.error) setError(result.error);
         else setItems(result.items);
-      } catch {
-        if (!cancelled) setZaloStatus("failed");
+      } catch (err) {
+        if (!cancelled) {
+          setZaloError(String(err?.message || err || "").slice(0, 80));
+          setZaloStatus("failed");
+        }
       }
     }
 
@@ -163,29 +160,18 @@ export default function App() {
     setItems(null);
 
     const params = {};
-    if (tab === "serial") {
-      const value = serial.trim().toUpperCase();
-      if (value.length < 5) {
-        setError("Nhập serial dài ít nhất 5 ký tự.");
-        return;
-      }
-      params.serial = value;
-      params.source = "serial";
-      setSearched(value);
-    } else {
-      const value = normalizePhone(phone);
-      if (!/^0\d{9}$/.test(value)) {
-        setError("Nhập số điện thoại 10 số, ví dụ 0984496260.");
-        return;
-      }
-      params.phone = value;
-      params.source = zaloMeta && zaloMeta.phone === value ? "zalo" : "manual";
-      if (zaloMeta && zaloMeta.phone === value) {
-        params.zalo_user_id = zaloMeta.id;
-        params.display_name = zaloMeta.name;
-      }
-      setSearched(value);
+    const value = normalizePhone(phone);
+    if (!/^0\d{9}$/.test(value)) {
+      setError("Nhập số điện thoại 10 số, ví dụ 0984496260.");
+      return;
     }
+    params.phone = value;
+    params.source = zaloMeta && zaloMeta.phone === value ? "zalo" : "manual";
+    if (zaloMeta && zaloMeta.phone === value) {
+      params.zalo_user_id = zaloMeta.id;
+      params.display_name = zaloMeta.name;
+    }
+    setSearched(value);
 
     setLoading(true);
     const result = await lookup(params);
@@ -198,15 +184,8 @@ export default function App() {
     setItems(result.items);
   }
 
-  function switchTab(key) {
-    setTab(key);
-    setItems(null);
-    setError("");
-    setSearched("");
-  }
-
   function openSupport() {
-    const message = searched ? `Tôi cần hỗ trợ bảo hành cho máy serial ${searched}.` : "Tôi cần hỗ trợ bảo hành.";
+    const message = searched ? `Tôi cần hỗ trợ bảo hành cho số điện thoại ${searched}.` : "Tôi cần hỗ trợ bảo hành.";
     if (!OA_ID) return;
     try {
       Promise.resolve(openChat({ type: "oa", id: OA_ID, message })).catch(() => {});
@@ -222,54 +201,28 @@ export default function App() {
           <ShieldIcon /> Laptop OSCAR Thủ Đức
         </span>
         <h1>Kiểm tra bảo hành</h1>
-        <p>Tra theo serial trên máy hoặc số điện thoại đã dùng khi mua. Không cần giữ tem giấy.</p>
+        <p>Tra theo số điện thoại đã dùng khi mua. Không cần giữ tem giấy.</p>
       </section>
 
       <form className="card form" onSubmit={onSubmit}>
-        <div className="tabs" role="tablist" aria-label="Cách tra cứu">
-          {TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.key}
-              className={tab === item.key ? "active" : ""}
-              onClick={() => switchTab(item.key)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
         {zaloStatus === "trying" && <p className="hint zalo-state">Đang lấy số điện thoại từ Zalo…</p>}
         {zaloStatus === "failed" && (
-          <p className="hint zalo-state">Không lấy được số từ Zalo. Nhập tay bên dưới.</p>
+          <p className="hint zalo-state">
+            Không lấy được số từ Zalo{zaloError ? ` (${zaloError})` : ""}. Nhập tay bên dưới.
+          </p>
         )}
 
-        <label htmlFor="lookup">{activeTab.label}</label>
-        {tab === "serial" ? (
-          <input
-            id="lookup"
-            name="serial"
-            value={serial}
-            onChange={(event) => setSerial(event.target.value)}
-            placeholder="Ví dụ: 5CD1234ABC"
-            autoCapitalize="characters"
-            autoComplete="off"
-            spellCheck={false}
-          />
-        ) : (
-          <input
-            id="lookup"
-            name="phone"
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-            placeholder="Ví dụ: 0984496260"
-            inputMode="tel"
-            autoComplete="tel"
-          />
-        )}
-        <p className="hint">{activeTab.hint}</p>
+        <label htmlFor="lookup">Số điện thoại</label>
+        <input
+          id="lookup"
+          name="phone"
+          value={phone}
+          onChange={(event) => setPhone(event.target.value)}
+          placeholder="Ví dụ: 0984496260"
+          inputMode="tel"
+          autoComplete="tel"
+        />
+        <p className="hint">{PHONE_HINT}</p>
 
         <button className="primary" type="submit" disabled={loading}>
           {loading ? "Đang tra cứu…" : "Tra cứu bảo hành"}
