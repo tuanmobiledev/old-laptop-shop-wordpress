@@ -128,8 +128,8 @@ final class Oscar_Nhanh_Sync {
         return true;
     }
 
-    /** @return array|WP_Error */
-    private static function warranty_by_imei(string $serial): array|WP_Error {
+    /** @return array|WP_Error Raw IMEI rows từ Nhanh (cache 5 phút). */
+    private static function imei_rows(string $serial): array|WP_Error {
         $cache_key = 'oscar_warranty_imei_' . md5($serial);
         $cached = get_transient($cache_key);
         if (is_array($cached)) return $cached;
@@ -140,11 +140,17 @@ final class Oscar_Nhanh_Sync {
         ]);
         if (is_wp_error($res)) return $res;
 
+        $rows = array_values(array_filter((array) ($res['data'] ?? []), 'is_array'));
+        set_transient($cache_key, $rows, 5 * MINUTE_IN_SECONDS);
+        return $rows;
+    }
+
+    /** @return array|WP_Error */
+    private static function warranty_by_imei(string $serial, int $soldAt = 0, int $salePrice = 0): array|WP_Error {
+        $rows = self::imei_rows($serial);
+        if (is_wp_error($rows)) return $rows;
         $items = [];
-        foreach ((array) ($res['data'] ?? []) as $row) {
-            if (is_array($row)) $items[] = self::warranty_item($row, $serial);
-        }
-        set_transient($cache_key, $items, 5 * MINUTE_IN_SECONDS);
+        foreach ($rows as $row) $items[] = self::warranty_item($row, $serial, $soldAt, $salePrice);
         return $items;
     }
 
@@ -164,41 +170,74 @@ final class Oscar_Nhanh_Sync {
         foreach ($orders as $order) {
             $date = (int) ($order['carrier']['deliveryAt'] ?? 0) ?: (int) ($order['info']['createdAt'] ?? 0);
             foreach ((array) ($order['products'] ?? []) as $product) {
+                $price = (int) ($product['price'] ?? $product['salePrice'] ?? 0);
                 $codes = [];
                 if (!empty($product['imei'])) $codes[] = (string) $product['imei'];
                 foreach ((array) ($product['imeiCodes'] ?? []) as $code) {
                     if (!empty($code['code'])) $codes[] = (string) $code['code'];
                 }
                 foreach (array_unique($codes) as $code) {
-                    $serials[$code] = $serials[$code] ?? $date;
+                    $serials[$code] = $serials[$code] ?? ['date' => $date, 'price' => $price];
                 }
             }
         }
 
         $items = [];
-        foreach (array_slice($serials, 0, 10, true) as $code => $date) {
-            $found = self::warranty_by_imei($code);
+        foreach (array_slice($serials, 0, 10, true) as $code => $meta) {
+            $found = self::warranty_by_imei($code, (int) $meta['date'], (int) $meta['price']);
             if (is_wp_error($found)) continue;
-            foreach ($found as $item) {
-                if ($item['boughtAt'] === '' && $date) $item['boughtAt'] = wp_date('Y-m-d', $date);
-                $items[] = $item;
-            }
+            foreach ($found as $item) $items[] = $item;
         }
         return $items;
     }
 
-    private static function warranty_item(array $row, string $serial): array {
+    /**
+     * @param int $soldAt Timestamp ngày bán nếu biết từ đơn hàng.
+     * @param int $salePrice Giá bán thực tế trên đơn hàng.
+     */
+    private static function warranty_item(array $row, string $serial, int $soldAt = 0, int $salePrice = 0): array {
         $warranty = (array) ($row['warranty'] ?? []);
+        $months = (int) ($warranty['month'] ?? 0);
         $until = self::warranty_date((string) ($warranty['expiredDate'] ?? ''));
-        $bought = (int) ($row['activatedAt'] ?? 0) ?: (int) ($row['createdAt'] ?? 0);
+        $bought = $soldAt ?: (int) ($row['activatedAt'] ?? 0) ?: (int) ($row['createdAt'] ?? 0);
+
+        // Nhanh không set hạn cho máy cũ: tính theo chính sách giá bán.
+        // Trên 8 triệu bảo hành 6 tháng, còn lại 3 tháng, từ ngày bán.
+        if ($until === '') {
+            $price = $salePrice ?: (int) ($row['price'] ?? 0);
+            if ($price <= 0) $price = self::product_retail_price((string) ($row['shopProductId'] ?? ''));
+            if ($bought && $price > 0) {
+                $months = $price >= 8000000 ? 6 : 3;
+                $until = wp_date('Y-m-d', strtotime('+' . $months . ' months', $bought));
+            }
+        }
+
         return [
             'serial' => (string) ($row['imei'] ?? $serial),
             'product' => (string) ($row['product']['name'] ?? ''),
             'boughtAt' => $bought ? wp_date('Y-m-d', $bought) : '',
-            'months' => (int) ($warranty['month'] ?? 0),
+            'months' => $months,
             'warrantyUntil' => $until,
             'active' => $until !== '' && $until >= current_time('Y-m-d'),
         ];
+    }
+
+    /** Giá niêm yết theo mã SP (cache 10 phút) để tính chính sách khi IMEI không có giá. */
+    private static function product_retail_price(string $code): int {
+        if ($code === '') return 0;
+        $map = get_transient('oscar_warranty_prices');
+        if (!is_array($map)) {
+            $res = self::request_v3('/product/list', ['paginator' => ['size' => 500]]);
+            if (is_wp_error($res)) return 0;
+            $map = [];
+            foreach ((array) ($res['data'] ?? []) as $p) {
+                if (is_array($p) && !empty($p['code'])) {
+                    $map[(string) $p['code']] = (int) ($p['prices']['retail'] ?? 0);
+                }
+            }
+            set_transient('oscar_warranty_prices', $map, 10 * MINUTE_IN_SECONDS);
+        }
+        return (int) ($map[$code] ?? 0);
     }
 
     /** Normalize Nhanh date (Y-m-d, d/m/Y or timestamp string) to Y-m-d. */
