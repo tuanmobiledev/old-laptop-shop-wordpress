@@ -256,8 +256,8 @@ final class Oscar_Nhanh_Sync {
 
     /** Báo Telegram mỗi lượt tra. Lỗi mạng không ảnh hưởng kết quả trả về. */
     private static function notify_telegram(array $row, array $items): void {
-        $token = (string) (getenv('TG_BOT_TOKEN') ?: get_option('oscar_warranty_tg_token'));
-        $chat = (string) (getenv('TG_CHAT_ID') ?: get_option('oscar_warranty_tg_chat'));
+        $token = (string) (getenv('OSCAR_WARRANTY_TG_TOKEN') ?: get_option('oscar_warranty_tg_token'));
+        $chat = (string) (getenv('OSCAR_WARRANTY_TG_CHAT') ?: get_option('oscar_warranty_tg_chat'));
         if ($token === '' || $chat === '') return;
 
         $who = $row['display_name'] !== '' ? ' · ' . $row['display_name'] : '';
