@@ -6,7 +6,7 @@ import { exchangePhone } from "./zalo.js";
 const API_BASE = (import.meta.env.VITE_API_BASE || "https://maytinhthuduc.com").replace(/\/$/, "");
 const OA_ID = import.meta.env.VITE_ZALO_OA_ID || "";
 const HOTLINE = "0984.496.260";
-const POLICY_URL = "https://maytinhthuduc.com/#warranty";
+const POLICY_URL = "https://maytinhthuduc.com/#policy-data";
 
 const TABS = [
   { key: "serial", label: "Số serial", hint: "Serial in trên thân máy hoặc tem bảo hành." },
@@ -158,6 +158,7 @@ export default function App() {
 
   async function onSubmit(event) {
     event.preventDefault();
+    if (loading) return;
     setError("");
     setItems(null);
 

@@ -6,12 +6,19 @@ export function normalizeZaloPhone(raw) {
 }
 
 export async function exchangePhone({ code, accessToken, apiBase }) {
-  const res = await fetch(`${apiBase}/wp-json/oscar/v1/zalo/phone`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ code, access_token: accessToken }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.phone) throw new Error(data.error || "no_phone");
-  return normalizeZaloPhone(data.phone);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`${apiBase}/wp-json/oscar/v1/zalo/phone`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ code, access_token: accessToken }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.phone) throw new Error(data.error || "no_phone");
+    return normalizeZaloPhone(data.phone);
+  } finally {
+    clearTimeout(timer);
+  }
 }

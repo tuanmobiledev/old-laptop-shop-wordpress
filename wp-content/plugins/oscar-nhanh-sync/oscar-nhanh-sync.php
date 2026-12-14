@@ -170,13 +170,25 @@ final class Oscar_Nhanh_Sync {
         header('Content-Disposition: attachment; filename="warranty-lookups.csv"');
         $out = fopen('php://output', 'w');
         fputcsv($out, ['id', 'created_at', 'phone', 'serial', 'source', 'found', 'items_count', 'zalo_user_id', 'display_name']);
-        foreach ($rows as $row) fputcsv($out, $row);
+        foreach ($rows as $row) {
+            // Chặn formula injection khi mở bằng Excel.
+            foreach ($row as $k => $cell) {
+                if (preg_match('/^[=+\-@\t\r]/', (string) $cell)) $row[$k] = "'" . $cell;
+            }
+            fputcsv($out, $row);
+        }
         exit;
     }
 
     public static function zalo_phone(WP_REST_Request $r): WP_REST_Response {
-        $code = (string) $r->get_param('code');
-        $access = (string) $r->get_param('access_token');
+        if (!self::warranty_rate_ok()) {
+            return new WP_REST_Response(['error' => 'too_many_requests'], 429);
+        }
+        $code = is_string($r->get_param('code')) ? $r->get_param('code') : '';
+        $access = is_string($r->get_param('access_token')) ? $r->get_param('access_token') : '';
+        if (strlen($code) > 512 || strlen($access) > 2048) {
+            return new WP_REST_Response(['error' => 'missing_params'], 400);
+        }
         $secret = (string) (getenv('ZALO_APP_SECRET') ?: get_option('oscar_zalo_app_secret'));
         if ($code === '' || $access === '' || $secret === '') {
             return new WP_REST_Response(['error' => 'missing_params'], 400);
@@ -200,8 +212,10 @@ final class Oscar_Nhanh_Sync {
         if (!self::warranty_rate_ok()) {
             return new WP_REST_Response(['error' => 'too_many_requests'], 429);
         }
-        $serial = preg_replace('/[^A-Za-z0-9\-]/', '', (string) $r->get_param('serial'));
-        $phone = preg_replace('/\D/', '', (string) $r->get_param('phone'));
+        $rawSerial = $r->get_param('serial');
+        $rawPhone = $r->get_param('phone');
+        $serial = preg_replace('/[^A-Za-z0-9\-]/', '', is_string($rawSerial) ? $rawSerial : '');
+        $phone = preg_replace('/\D/', '', is_string($rawPhone) ? $rawPhone : '');
         if (strlen($phone) === 11 && str_starts_with($phone, '84')) {
             $phone = '0' . substr($phone, 2);
         }
@@ -225,8 +239,8 @@ final class Oscar_Nhanh_Sync {
             'source' => $source,
             'found' => $items ? 1 : 0,
             'items_count' => count($items),
-            'zalo_user_id' => substr(preg_replace('/[^A-Za-z0-9_-]/', '', (string) $r->get_param('zalo_user_id')), 0, 32),
-            'display_name' => mb_substr(sanitize_text_field((string) $r->get_param('display_name')), 0, 100),
+            'zalo_user_id' => substr(preg_replace('/[^A-Za-z0-9_-]/', '', is_string($r->get_param('zalo_user_id')) ? $r->get_param('zalo_user_id') : ''), 0, 32),
+            'display_name' => mb_substr(sanitize_text_field(is_string($r->get_param('display_name')) ? $r->get_param('display_name') : ''), 0, 100),
         ];
         self::log_lookup($log);
         self::notify_telegram($log, $items);
