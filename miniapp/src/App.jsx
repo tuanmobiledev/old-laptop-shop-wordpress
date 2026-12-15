@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { getAccessToken, getPhoneNumber, getUserInfo, openChat } from "zmp-sdk";
 import { daysLeft, formatDate, normalizePhone } from "./format.js";
 import { exchangePhone } from "./zalo.js";
@@ -6,9 +6,11 @@ import { exchangePhone } from "./zalo.js";
 const API_BASE = (import.meta.env.VITE_API_BASE || "https://maytinhthuduc.com").replace(/\/$/, "");
 const OA_ID = import.meta.env.VITE_ZALO_OA_ID || "";
 const HOTLINE = "0984.496.260";
-const POLICY_URL = "https://maytinhthuduc.com/#policy-data";
+const EMAIL = "maytinhoscar@gmail.com";
 
 const PHONE_HINT = "Số điện thoại đã dùng khi mua tại cửa hàng.";
+const ZALO_PURPOSE =
+  "OSCAR dùng số điện thoại và tên Zalo của bạn để tra cứu bảo hành máy đã mua và hỗ trợ chăm sóc khách hàng.";
 
 async function lookup(params) {
   const query = new URLSearchParams(params).toString();
@@ -103,55 +105,45 @@ export default function App() {
   const [error, setError] = useState("");
   const [searched, setSearched] = useState("");
   const [zaloStatus, setZaloStatus] = useState("idle");
-  const [zaloError, setZaloError] = useState("");
   const [zaloMeta, setZaloMeta] = useState(null);
+  const [showPolicy, setShowPolicy] = useState(false);
 
-  useEffect(() => {
-    if (!window.ZaloJavaScriptInterface) return;
-    let cancelled = false;
+  const inZalo = typeof window !== "undefined" && Boolean(window.ZaloJavaScriptInterface);
 
-    async function run() {
-      setZaloStatus("trying");
+  async function useZaloPhone() {
+    if (loading || zaloStatus === "trying") return;
+    setError("");
+    setItems(null);
+    setZaloStatus("trying");
+
+    try {
+      const { token } = await getPhoneNumber();
+      const accessToken = String(await getAccessToken());
+      const value = await exchangePhone({ code: token, accessToken, apiBase: API_BASE });
+
+      let id = "";
+      let name = "";
       try {
-        const { token } = await getPhoneNumber();
-        const accessToken = String(await getAccessToken());
-        const value = await exchangePhone({ code: token, accessToken, apiBase: API_BASE });
-        if (cancelled) return;
-
-        let id = "";
-        let name = "";
-        try {
-          const info = await getUserInfo({ autoRequestPermission: true });
-          id = info?.userInfo?.id || "";
-          name = info?.userInfo?.name || "";
-        } catch {
-          // Tên Zalo là tuỳ chọn.
-        }
-        if (cancelled) return;
-
-        setPhone(value);
-        setZaloMeta({ phone: value, id, name });
-        setZaloStatus("done");
-        setSearched(value);
-        setLoading(true);
-        const result = await lookup({ phone: value, source: "zalo", zalo_user_id: id, display_name: name });
-        if (cancelled) return;
-        setLoading(false);
-        if (result.error) setError(result.error);
-        else setItems(result.items);
-      } catch (err) {
-        if (!cancelled) {
-          setZaloError(String(err?.message || err || "").slice(0, 80));
-          setZaloStatus("failed");
-        }
+        const info = await getUserInfo({ autoRequestPermission: true });
+        id = info?.userInfo?.id || "";
+        name = info?.userInfo?.name || "";
+      } catch {
+        // Tên Zalo là tuỳ chọn.
       }
-    }
 
-    run();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      setPhone(value);
+      setZaloMeta({ phone: value, id, name });
+      setZaloStatus("done");
+      setSearched(value);
+      setLoading(true);
+      const result = await lookup({ phone: value, source: "zalo", zalo_user_id: id, display_name: name });
+      setLoading(false);
+      if (result.error) setError(result.error);
+      else setItems(result.items);
+    } catch {
+      setZaloStatus("failed");
+    }
+  }
 
   async function onSubmit(event) {
     event.preventDefault();
@@ -205,11 +197,24 @@ export default function App() {
       </section>
 
       <form className="card form" onSubmit={onSubmit}>
-        {zaloStatus === "trying" && <p className="hint zalo-state">Đang lấy số điện thoại từ Zalo…</p>}
-        {zaloStatus === "failed" && (
-          <p className="hint zalo-state">
-            Không lấy được số từ Zalo{zaloError ? ` (${zaloError})` : ""}. Nhập tay bên dưới.
-          </p>
+        {inZalo && (
+          <div className="zalo-block">
+            <p className="hint">{ZALO_PURPOSE}</p>
+            <button
+              className="secondary zalo-btn"
+              type="button"
+              onClick={useZaloPhone}
+              disabled={loading || zaloStatus === "trying"}
+            >
+              {zaloStatus === "trying" ? "Đang lấy số từ Zalo…" : "Dùng số điện thoại Zalo của tôi"}
+            </button>
+            {zaloStatus === "failed" && (
+              <p className="hint">Bạn chưa cấp quyền hoặc chưa lấy được số từ Zalo. Nhập số điện thoại bên dưới để tra bảo hành.</p>
+            )}
+            <div className="divider">
+              <span>hoặc nhập tay</span>
+            </div>
+          </div>
         )}
 
         <label htmlFor="lookup">Số điện thoại</label>
@@ -233,7 +238,7 @@ export default function App() {
           {items && items.length === 0 && (
             <div className="alert alert-empty">
               <strong>Không tìm thấy thông tin bảo hành.</strong>
-              <p>Kiểm tra lại serial hoặc số điện thoại. Nếu vẫn không thấy, gọi hotline {HOTLINE}.</p>
+              <p>Kiểm tra lại số điện thoại. Nếu vẫn không thấy, gọi hotline {HOTLINE}.</p>
             </div>
           )}
           {items && items.length > 0 && (
@@ -262,8 +267,19 @@ export default function App() {
       </section>
 
       <footer className="foot">
-        <p>Số điện thoại được lưu để OSCAR hỗ trợ bảo hành và chăm sóc khách hàng.</p>
-        <a href={POLICY_URL}>Chính sách bảo hành</a>
+        <p>Số điện thoại và tên Zalo được lưu để OSCAR hỗ trợ bảo hành và chăm sóc khách hàng.</p>
+        <button className="link-btn" type="button" onClick={() => setShowPolicy((open) => !open)}>
+          {showPolicy ? "Ẩn chính sách dữ liệu" : "Chính sách dữ liệu"}
+        </button>
+        {showPolicy && (
+          <div className="policy-box">
+            <p>
+              Khi bạn đồng ý chia sẻ số điện thoại và tên Zalo, OSCAR lưu các thông tin này để tra cứu bảo hành,
+              liên hệ hỗ trợ và chăm sóc khách hàng, tối đa 24 tháng. Không dùng cho mục đích khác, không chia sẻ
+              cho bên thứ ba. Bạn có thể yêu cầu xoá qua hotline {HOTLINE} hoặc email {EMAIL}.
+            </p>
+          </div>
+        )}
         <p>Kết quả dựa trên dữ liệu bán hàng tại cửa hàng. Chỉ hiển thị tên máy và hạn bảo hành.</p>
       </footer>
     </main>

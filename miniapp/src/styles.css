@@ -336,11 +336,64 @@ a:focus-visible {
   text-align: center;
 }
 
-.foot a {
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--brand-700);
   font-size: 14px;
   font-weight: 600;
-  text-decoration: none;
+  cursor: pointer;
+}
+
+.policy-box {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ink-200);
+  border-radius: 12px;
+  background: var(--ink-50);
+  text-align: left;
+}
+
+.policy-box p {
+  margin: 0;
+  color: var(--ink-700);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.zalo-block {
+  margin-bottom: 4px;
+}
+
+.zalo-block .hint {
+  margin-top: 0;
+}
+
+.zalo-btn {
+  width: 100%;
+}
+
+.zalo-btn:disabled {
+  color: var(--ink-500);
+  cursor: default;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 14px;
+  color: var(--ink-500);
+  font-size: 12px;
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ink-200);
 }
 
 .foot p {
