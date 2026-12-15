@@ -594,5 +594,11 @@ add_filter('oscar_seo_product_jsonld', function ($payload, $product) {
             $payload['mpn'] = $model;
         }
     }
+    if ($product instanceof WC_Product && isset($payload['offers']) && is_array($payload['offers'])) {
+        $st = $product->get_stock_status();
+        $payload['offers']['availability'] = $st === 'instock'
+            ? 'https://schema.org/InStock'
+            : ($st === 'onbackorder' ? 'https://schema.org/BackOrder' : 'https://schema.org/OutOfStock');
+    }
     return $payload;
 }, 10, 2);
