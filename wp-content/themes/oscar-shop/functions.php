@@ -602,3 +602,26 @@ add_filter('oscar_seo_product_jsonld', function ($payload, $product) {
     }
     return $payload;
 }, 10, 2);
+
+/*
+ * GSC 2026-12-15: bundle React tu chen <script id="product-ld"> Product JSON-LD
+ * thieu shippingDetails/hasMerchantReturnPolicy -> Google thay 2 Product node.
+ * Xoa node do sau khi app mount; server-side oscar-seo-product-ld la ban duy nhat.
+ */
+add_action('wp_head', function () {
+    ?>
+<script>
+(function(){
+  function kill(n){
+    if(n && n.nodeType===1 && n.tagName==='SCRIPT' && n.id==='product-ld'){ n.remove(); return true; }
+    return false;
+  }
+  var mo=new MutationObserver(function(ms){
+    for(var i=0;i<ms.length;i++){ var a=ms[i].addedNodes; for(var j=0;j<a.length;j++) kill(a[j]); }
+  });
+  mo.observe(document.documentElement,{childList:true,subtree:true});
+  document.addEventListener('DOMContentLoaded',function(){ var n=document.getElementById('product-ld'); if(n) n.remove(); });
+})();
+</script>
+    <?php
+}, 99);
