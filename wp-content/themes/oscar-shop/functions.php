@@ -559,3 +559,40 @@ function oscar_blog_share_links(): array
         'title'    => $title,
     ];
 }
+
+/*
+ * Xác thực website Zalo (2026-12-09): in thẻ meta vào <head>.
+ */
+add_action('wp_head', function () {
+    echo '<meta name="zalo-platform-site-verification" content="KDIW1PFX9mbEmQWriCi4CtU_l0oRocvIE3Kt" />' . "\n";
+}, 2);
+
+/*
+ * GSC 2026-12-15: "Merchant listing — missing global identifier".
+ * Them mpn (model) + brand cho moi PDP; khong co gtin vi may cu.
+ */
+add_filter('oscar_seo_product_jsonld', function ($payload, $product) {
+    $name = (string) ($payload['name'] ?? '');
+    $brand = (string) ($payload['brand']['name'] ?? '');
+    if ($brand === '' && $name !== '') {
+        foreach (['Microsoft', 'Surface', 'Dell', 'Lenovo', 'ThinkPad', 'Asus', 'Acer', 'MSI', 'Apple', 'HP', 'LG', 'Samsung'] as $b) {
+            if (stripos($name, $b) !== false) {
+                $brand = ($b === 'Surface' || $b === 'ThinkPad') ? ($b === 'Surface' ? 'Microsoft' : 'Lenovo') : $b;
+                $payload['brand'] = ['@type' => 'Brand', 'name' => $brand];
+                break;
+            }
+        }
+    }
+    if ($brand === '' && $product instanceof WC_Product && has_term('phu-kien', 'product_cat', $product->get_id())) {
+        $brand = 'Unbranded';
+        $payload['brand'] = ['@type' => 'Brand', 'name' => $brand];
+    }
+    if ($brand !== '' && $name !== '') {
+        $model = trim(preg_replace('/\s*[|\x{2013}].*$/u', '', $name));
+        $model = trim(preg_replace('/^' . preg_quote($brand, '/') . '\s*/iu', '', $model));
+        if ($model !== '') {
+            $payload['mpn'] = $model;
+        }
+    }
+    return $payload;
+}, 10, 2);
