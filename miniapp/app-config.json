@@ -1,0 +1,15 @@
+{
+  "app": {
+    "title": "OSCAR Bảo Hành",
+    "headerTitle": "Tra cứu bảo hành",
+    "headerColor": "#ffffff",
+    "textColor": "black",
+    "statusBar": "normal",
+    "actionBarHidden": false,
+    "leftButton": "back"
+  },
+  "debug": false,
+  "listCSS": ["assets/style.css"],
+  "listSyncJS": ["assets/index.module.js"],
+  "listAsyncJS": []
+}
