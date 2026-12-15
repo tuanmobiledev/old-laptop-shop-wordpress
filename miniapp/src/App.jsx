@@ -107,6 +107,7 @@ export default function App() {
   const [zaloStatus, setZaloStatus] = useState("idle");
   const [zaloMeta, setZaloMeta] = useState(null);
   const [showPolicy, setShowPolicy] = useState(false);
+  const [showNotFound, setShowNotFound] = useState(false);
 
   const inZalo = typeof window !== "undefined" && Boolean(window.ZaloJavaScriptInterface);
 
@@ -114,6 +115,7 @@ export default function App() {
     if (loading || zaloStatus === "trying") return;
     setError("");
     setItems(null);
+    setShowNotFound(false);
     setZaloStatus("trying");
 
     try {
@@ -139,7 +141,10 @@ export default function App() {
       const result = await lookup({ phone: value, source: "zalo", zalo_user_id: id, display_name: name });
       setLoading(false);
       if (result.error) setError(result.error);
-      else setItems(result.items);
+      else {
+        setItems(result.items);
+        if (result.items.length === 0) setShowNotFound(true);
+      }
     } catch {
       setZaloStatus("failed");
     }
@@ -150,6 +155,7 @@ export default function App() {
     if (loading) return;
     setError("");
     setItems(null);
+    setShowNotFound(false);
 
     const params = {};
     const value = normalizePhone(phone);
@@ -174,6 +180,7 @@ export default function App() {
       return;
     }
     setItems(result.items);
+    if (result.items.length === 0) setShowNotFound(true);
   }
 
   function openSupport() {
@@ -282,6 +289,26 @@ export default function App() {
         )}
         <p>Kết quả dựa trên dữ liệu bán hàng tại cửa hàng. Chỉ hiển thị tên máy và hạn bảo hành.</p>
       </footer>
+
+      {showNotFound && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="not-found-title">
+          <div className="modal">
+            <h2 id="not-found-title">Không tìm thấy thông tin bảo hành</h2>
+            <p>
+              Số điện thoại {searched ? <strong>{searched}</strong> : "này"} chưa có trong dữ liệu bảo hành.
+              Kiểm tra lại số đã dùng khi mua máy, hoặc gọi hotline {HOTLINE} để được hỗ trợ.
+            </p>
+            <div className="modal-actions">
+              <a className="secondary" href={`tel:${HOTLINE.replace(/\./g, "")}`}>
+                Gọi {HOTLINE}
+              </a>
+              <button className="primary" type="button" onClick={() => setShowNotFound(false)}>
+                Đã hiểu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
