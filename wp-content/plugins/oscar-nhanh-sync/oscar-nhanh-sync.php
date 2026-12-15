@@ -186,19 +186,16 @@ final class Oscar_Nhanh_Sync {
         }
         $code = is_string($r->get_param('code')) ? $r->get_param('code') : '';
         $access = is_string($r->get_param('access_token')) ? $r->get_param('access_token') : '';
-        if (strlen($code) > 512 || strlen($access) > 2048) {
+        if (strlen($code) > 4096 || strlen($access) > 4096) {
             return new WP_REST_Response(['error' => 'missing_params'], 400);
         }
         $secret = (string) (getenv('ZALO_APP_SECRET') ?: get_option('oscar_zalo_app_secret'));
         if ($code === '' || $access === '' || $secret === '') {
             return new WP_REST_Response(['error' => 'missing_params'], 400);
         }
-        $res = wp_remote_get(add_query_arg([
-            'code' => $code,
-            'secret_key' => $secret,
-        ], 'https://graph.zalo.me/v2.0/me/info'), [
+        $res = wp_remote_get('https://graph.zalo.me/v2.0/me/info', [
             'timeout' => 8,
-            'headers' => ['access_token' => $access],
+            'headers' => ['access_token' => $access, 'code' => $code, 'secret_key' => $secret],
         ]);
         if (is_wp_error($res)) return new WP_REST_Response(['error' => 'zalo_unreachable'], 502);
         $body = json_decode(wp_remote_retrieve_body($res), true);
