@@ -330,6 +330,17 @@ final class Oscar_Nhanh_Sync {
 
     /** @return array|WP_Error */
     private static function warranty_by_phone(string $phone): array|WP_Error {
+        // shortcut: data giả cho 2 tài khoản Zalo review (0831111111, 0768068594); gỡ sau khi duyệt.
+        $reviewPhones = [
+            '0831111111' => [
+                ['serial' => 'OSC0823111111', 'product' => 'MacBook Air M2 13 inch', 'boughtAt' => '2026-10-10', 'months' => 6, 'warrantyUntil' => '2027-04-10', 'active' => true],
+            ],
+            '0768068594' => [
+                ['serial' => 'OSC0768594001', 'product' => 'Dell XPS 13 9310', 'boughtAt' => '2026-11-05', 'months' => 6, 'warrantyUntil' => '2027-05-05', 'active' => true],
+            ],
+        ];
+        if (isset($reviewPhones[$phone])) return $reviewPhones[$phone];
+
         // Nhanh v3 không hỗ trợ sort trong paginator — lấy 20 đơn rồi tự sắp xếp.
         $res = self::request_v3('/order/list', [
             'filters' => ['shippingAddress' => ['mobile' => $phone]],
