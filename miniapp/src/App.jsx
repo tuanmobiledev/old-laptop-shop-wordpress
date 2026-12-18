@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { getAccessToken, getPhoneNumber, getUserInfo, openChat, openPhone } from "zmp-sdk";
+import { getAccessToken, getPhoneNumber, getUserInfo, nativeStorage, openChat, openPhone } from "zmp-sdk";
 import oscarLogo from "./assets/oscar-logo.webp";
 import { daysLeft, formatDate, normalizePhone } from "./format.js";
+import { DEFAULT_LANG, LANGUAGES, TEXT } from "./i18n.js";
 import { exchangePhone } from "./zalo.js";
 
 const API_BASE = (import.meta.env.VITE_API_BASE || "https://maytinhthuduc.com").replace(/\/$/, "");
@@ -9,10 +10,36 @@ const OA_ID = import.meta.env.VITE_ZALO_OA_ID || "";
 const HOTLINE_SALES = "0984.496.260";
 const HOTLINE_TECH = "0523.755.755";
 const EMAIL = "maytinhoscar@gmail.com";
+const LANG_KEY = "oscar_miniapp_lang";
 
-const PHONE_HINT = "Số điện thoại đã dùng khi mua tại cửa hàng.";
-const ZALO_PURPOSE =
-  "OSCAR dùng số điện thoại và tên Zalo của bạn để tra cứu bảo hành máy đã mua và hỗ trợ chăm sóc khách hàng.";
+function loadLang() {
+  try {
+    const value = nativeStorage.getItem(LANG_KEY);
+    if (value && TEXT[value]) return value;
+  } catch {
+    // Fallback to localStorage outside Zalo.
+  }
+  try {
+    const value = window.localStorage.getItem(LANG_KEY);
+    if (value && TEXT[value]) return value;
+  } catch {
+    // Storage unavailable.
+  }
+  return DEFAULT_LANG;
+}
+
+function saveLang(code) {
+  try {
+    nativeStorage.setItem(LANG_KEY, code);
+  } catch {
+    // Ignore native storage errors.
+  }
+  try {
+    window.localStorage.setItem(LANG_KEY, code);
+  } catch {
+    // Ignore localStorage errors.
+  }
+}
 
 function callPhone(number) {
   const phoneNumber = String(number).replace(/[^\d+]/g, "");
@@ -30,7 +57,7 @@ function callPhone(number) {
   fallback();
 }
 
-async function lookup(params) {
+async function lookup(params, t) {
   const query = new URLSearchParams(params).toString();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -40,11 +67,11 @@ async function lookup(params) {
       headers: { Accept: "application/json" },
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 429) return { error: "Bạn đã tra quá nhiều lần. Vui lòng thử lại sau 10 phút." };
-    if (!res.ok) return { error: "Chưa tra được dữ liệu bảo hành. Vui lòng gọi hotline để được kiểm tra." };
+    if (res.status === 429) return { error: t.errRate };
+    if (!res.ok) return { error: t.errServer };
     return { items: Array.isArray(data.items) ? data.items : [] };
   } catch {
-    return { error: "Không kết nối được. Kiểm tra mạng rồi thử lại." };
+    return { error: t.errNetwork };
   } finally {
     clearTimeout(timer);
   }
@@ -63,6 +90,23 @@ function warrantyProgress(item) {
 function formatPhone(phone) {
   const digits = String(phone || "");
   return /^\d{10}$/.test(digits) ? `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}` : digits;
+}
+
+function GlobeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+    </svg>
+  );
+}
+
+function ChevronIcon() {
+  return (
+    <svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
 }
 
 function ShieldIcon() {
@@ -117,17 +161,17 @@ function AlertShieldIcon() {
   );
 }
 
-function ResultCard({ item }) {
+function ResultCard({ item, t }) {
   const days = daysLeft(item.warrantyUntil);
   const status = item.warrantyUntil ? (item.active ? "active" : "expired") : "unknown";
-  const statusLabel = { active: "Còn bảo hành", expired: "Hết bảo hành", unknown: "Chưa có hạn bảo hành" }[status];
+  const statusLabel = { active: t.statusActive, expired: t.statusExpired, unknown: t.statusUnknown }[status];
   const progress = warrantyProgress(item);
   const low = status === "active" && days !== null && days <= 30;
 
   return (
     <article className="result">
       <header className="result-head">
-        <p className="result-label">Sản phẩm</p>
+        <p className="result-label">{t.productLabel}</p>
         <span className={`pill pill-${status}`}>{statusLabel}</span>
       </header>
       <h3>{item.product || "Laptop OSCAR"}</h3>
@@ -140,34 +184,30 @@ function ResultCard({ item }) {
 
       <dl className="result-grid">
         <div>
-          <dt>Serial</dt>
+          <dt>{t.serialLabel}</dt>
           <dd className="serial-value">{item.serial || "—"}</dd>
         </div>
         <div>
-          <dt>Ngày mua</dt>
+          <dt>{t.boughtAtLabel}</dt>
           <dd>{formatDate(item.boughtAt) || "—"}</dd>
         </div>
         <div>
-          <dt>Thời hạn</dt>
-          <dd>{item.months ? `${item.months} tháng` : "—"}</dd>
+          <dt>{t.termLabel}</dt>
+          <dd>{item.months ? t.monthsValue(item.months) : "—"}</dd>
         </div>
         <div>
-          <dt>Hết hạn</dt>
+          <dt>{t.expiresLabel}</dt>
           <dd>{formatDate(item.warrantyUntil) || "—"}</dd>
         </div>
       </dl>
 
       {status === "active" && days !== null && (
-        <p className={`result-note ${low ? "is-warning" : ""}`}>
-          {low ? `Sắp hết hạn — còn ${days} ngày.` : `Còn ${days} ngày bảo hành.`}
-        </p>
+        <p className={`result-note ${low ? "is-warning" : ""}`}>{low ? t.noteLow(days) : t.noteActive(days)}</p>
       )}
       {status === "expired" && days !== null && (
-        <p className="result-note">Đã hết hạn {Math.abs(days)} ngày. Cửa hàng vẫn hỗ trợ kiểm tra và sửa chữa có phí.</p>
+        <p className="result-note">{t.noteExpired(Math.abs(days))}</p>
       )}
-      {status === "unknown" && (
-        <p className="result-note">Chưa có ngày hết hạn trong hệ thống. Gọi hotline để đối chiếu phiếu mua hàng.</p>
-      )}
+      {status === "unknown" && <p className="result-note">{t.noteUnknown}</p>}
     </article>
   );
 }
@@ -185,10 +225,20 @@ export default function App() {
   const [showZaloError, setShowZaloError] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualFailed, setManualFailed] = useState(false);
+  const [lang, setLang] = useState(loadLang);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
 
+  const t = TEXT[lang] || TEXT[DEFAULT_LANG];
+  const activeLang = LANGUAGES.find((item) => item.code === lang) || LANGUAGES[0];
   const inZalo = typeof window !== "undefined" && Boolean(window.ZaloJavaScriptInterface);
   const showManual = manualOpen || !inZalo;
   const hasResults = Boolean(items && items.length > 0);
+
+  function changeLang(code) {
+    setLang(code);
+    saveLang(code);
+    setLangMenuOpen(false);
+  }
 
   async function useZaloPhone() {
     if (loading || zaloStatus === "trying") return;
@@ -218,7 +268,7 @@ export default function App() {
       setManualOpen(false);
       setSearched(value);
       setLoading(true);
-      const result = await lookup({ phone: value, source: "zalo", zalo_user_id: id, display_name: name });
+      const result = await lookup({ phone: value, source: "zalo", zalo_user_id: id, display_name: name }, t);
       setLoading(false);
       if (result.error) setError(result.error);
       else {
@@ -241,7 +291,7 @@ export default function App() {
     const params = {};
     const value = normalizePhone(phone);
     if (!/^0\d{9}$/.test(value)) {
-      setError("Nhập số điện thoại 10 số, ví dụ 0984496260.");
+      setError(t.errInvalidPhone);
       return;
     }
     params.phone = value;
@@ -254,7 +304,7 @@ export default function App() {
     setSearched(value);
 
     setLoading(true);
-    const result = await lookup(params);
+    const result = await lookup(params, t);
     setLoading(false);
 
     if (result.error) {
@@ -278,7 +328,7 @@ export default function App() {
   }
 
   function openSupport() {
-    const message = searched ? `Tôi cần hỗ trợ bảo hành cho số điện thoại ${searched}.` : "Tôi cần hỗ trợ bảo hành.";
+    const message = t.supportMessage(searched);
     if (!OA_ID) return;
     try {
       Promise.resolve(openChat({ type: "oa", id: OA_ID, message })).catch(() => {});
@@ -289,11 +339,50 @@ export default function App() {
 
   return (
     <main className="app">
+      {langMenuOpen && (
+        <button
+          className="lang-backdrop"
+          type="button"
+          aria-label={t.close}
+          onClick={() => setLangMenuOpen(false)}
+        />
+      )}
       <header className="topbar">
         <img className="brand-logo" src={oscarLogo} alt="OSCAR - Laptop Thủ Đức" />
         <div className="brand-text">
           <span className="brand-name">Laptop OSCAR</span>
-          <span className="brand-sub">Thủ Đức · Tra cứu bảo hành</span>
+          <span className="brand-sub">{t.brandSub}</span>
+        </div>
+        <div className="lang-wrap">
+          <button
+            className="lang-btn"
+            type="button"
+            aria-label={t.languageLabel}
+            aria-haspopup="listbox"
+            aria-expanded={langMenuOpen}
+            onClick={() => setLangMenuOpen((open) => !open)}
+          >
+            <GlobeIcon />
+            {activeLang.short}
+            <ChevronIcon />
+          </button>
+          {langMenuOpen && (
+            <div className="lang-menu" role="listbox" aria-label={t.languageLabel}>
+              {LANGUAGES.map((item) => (
+                <button
+                  key={item.code}
+                  className={`lang-option${item.code === lang ? " active" : ""}`}
+                  type="button"
+                  role="option"
+                  aria-selected={item.code === lang}
+                  onClick={() => changeLang(item.code)}
+                >
+                  {item.label}
+                  {item.code === lang ? <span className="check">✓</span> : null}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </header>
 
@@ -301,24 +390,24 @@ export default function App() {
         {hasResults ? (
           <>
             <span className="eyebrow">
-              <ShieldIcon /> Bảo hành chính hãng
+              <ShieldIcon /> {t.heroWarranty}
             </span>
-            <h1>Kết quả tra cứu</h1>
-            <p>Máy đã mua tại Laptop OSCAR Thủ Đức.</p>
+            <h1>{t.heroResultTitle}</h1>
+            <p>{t.heroResultDesc}</p>
           </>
         ) : showManual ? (
           <>
-            <span className="eyebrow">Tra cứu thủ công</span>
-            <h1>Nhập số điện thoại đã mua</h1>
-            <p>Dùng số điện thoại bạn đã cung cấp khi mua máy tại OSCAR.</p>
+            <span className="eyebrow">{t.heroManualEyebrow}</span>
+            <h1>{t.heroManualTitle}</h1>
+            <p>{t.heroManualDesc}</p>
           </>
         ) : (
           <>
             <span className="eyebrow">
-              <ShieldIcon /> Bảo hành chính hãng
+              <ShieldIcon /> {t.heroWarranty}
             </span>
-            <h1>Kiểm tra bảo hành máy đã mua</h1>
-            <p>Tra cứu bằng số điện thoại Zalo đã dùng khi mua. Không cần giữ tem giấy.</p>
+            <h1>{t.heroTitle}</h1>
+            <p>{t.heroDesc}</p>
           </>
         )}
       </section>
@@ -326,7 +415,7 @@ export default function App() {
       <form className="card form" onSubmit={onSubmit}>
         {!hasResults && inZalo && !showManual && (
           <div className="zalo-block">
-            <p className="purpose">{ZALO_PURPOSE}</p>
+            <p className="purpose">{t.purpose}</p>
             <button
               className="primary cta"
               type="button"
@@ -334,34 +423,34 @@ export default function App() {
               disabled={loading || zaloStatus === "trying"}
             >
               <PhoneIcon />
-              {zaloStatus === "trying" ? "Đang lấy số từ Zalo…" : "Dùng số điện thoại Zalo"}
+              {zaloStatus === "trying" ? t.zaloTrying : t.useZalo}
             </button>
-            <p className="privacy-note">Chỉ dùng để tra cứu bảo hành và chăm sóc khách hàng.</p>
+            <p className="privacy-note">{t.privacyNote}</p>
           </div>
         )}
 
         {!hasResults && showManual && (
           <>
-            <label htmlFor="lookup">Số điện thoại</label>
+            <label htmlFor="lookup">{t.phoneLabel}</label>
             <input
               id="lookup"
               name="phone"
               value={phone}
               onChange={(event) => setPhone(event.target.value)}
-              placeholder="Ví dụ: 0984496260"
+              placeholder={t.phonePlaceholder}
               inputMode="tel"
               autoComplete="tel"
             />
-            <p className="hint">{PHONE_HINT}</p>
+            <p className="hint">{t.phoneHint}</p>
 
             <button className="primary" type="submit" disabled={loading}>
-              {loading ? "Đang tra cứu…" : "Tra cứu bảo hành"}
+              {loading ? t.searching : t.search}
             </button>
 
             {inZalo && !zaloMeta && !manualFailed && (
               <>
                 <div className="divider">
-                  <span>hoặc</span>
+                  <span>{t.or}</span>
                 </div>
                 <button
                   className="secondary full"
@@ -370,7 +459,7 @@ export default function App() {
                   disabled={loading || zaloStatus === "trying"}
                 >
                   <PhoneIcon />
-                  {zaloStatus === "trying" ? "Đang lấy số từ Zalo…" : "Dùng số điện thoại Zalo"}
+                  {zaloStatus === "trying" ? t.zaloTrying : t.useZalo}
                 </button>
               </>
             )}
@@ -381,9 +470,9 @@ export default function App() {
           {error && <p className="alert alert-error">{error}</p>}
           {hasResults && (
             <div className="results">
-              <p className="results-title">Kết quả tra cứu · {items.length} máy</p>
+              <p className="results-title">{t.resultsTitle(items.length)}</p>
               {items.map((item, index) => (
-                <ResultCard key={`${item.serial}-${index}`} item={item} />
+                <ResultCard key={`${item.serial}-${index}`} item={item} t={t} />
               ))}
             </div>
           )}
@@ -391,12 +480,12 @@ export default function App() {
       </form>
 
       <section className="card support">
-        <h2>Cần hỗ trợ thêm?</h2>
-        <p>Gửi serial và tình trạng máy qua Zalo OA, hoặc gọi trực tiếp trong giờ mở cửa 08:00–20:00.</p>
+        <h2>{t.supportTitle}</h2>
+        <p>{t.supportDesc}</p>
         <div className="support-actions">
           {OA_ID ? (
             <button className="support-zalo" type="button" onClick={openSupport}>
-              <ChatIcon /> Nhắn Zalo OA
+              <ChatIcon /> {t.chatZalo}
             </button>
           ) : null}
           <div className="support-contacts">
@@ -408,7 +497,7 @@ export default function App() {
                 callPhone(HOTLINE_SALES);
               }}
             >
-              <span>Bán hàng</span>
+              <span>{t.sales}</span>
               <strong>{HOTLINE_SALES}</strong>
             </a>
             <a
@@ -419,7 +508,7 @@ export default function App() {
                 callPhone(HOTLINE_TECH);
               }}
             >
-              <span>Kỹ thuật</span>
+              <span>{t.technical}</span>
               <strong>{HOTLINE_TECH}</strong>
             </a>
           </div>
@@ -427,21 +516,17 @@ export default function App() {
       </section>
 
       <footer className="foot">
-        <p>Số điện thoại và tên Zalo được lưu để OSCAR hỗ trợ bảo hành và chăm sóc khách hàng.</p>
+        <p>{t.footerLog}</p>
         <button className="link-btn" type="button" onClick={() => setShowPolicy((open) => !open)}>
-          {showPolicy ? "Ẩn chính sách dữ liệu" : "Chính sách dữ liệu"}
+          {showPolicy ? t.policyHide : t.policyShow}
         </button>
         {showPolicy && (
           <div className="policy-box">
-            <strong>Chính sách dữ liệu của Tra cứu bảo hành Laptop Oscar (OSCAR - maytinhthuduc.com)</strong>
-            <p>
-              Khi bạn đồng ý chia sẻ số điện thoại và tên Zalo, OSCAR lưu các thông tin này để tra cứu bảo hành,
-              liên hệ hỗ trợ và chăm sóc khách hàng, tối đa 24 tháng. Không dùng cho mục đích khác, không chia sẻ
-              cho bên thứ ba. Bạn có thể yêu cầu xoá qua hotline {HOTLINE_SALES}, {HOTLINE_TECH} hoặc email {EMAIL}.
-            </p>
+            <strong>{t.policyTitle}</strong>
+            <p>{t.policyBody({ sales: HOTLINE_SALES, tech: HOTLINE_TECH, email: EMAIL })}</p>
           </div>
         )}
-        <p>Kết quả dựa trên dữ liệu bán hàng tại cửa hàng. Chỉ hiển thị tên máy và hạn bảo hành.</p>
+        <p>{t.footerNote}</p>
       </footer>
 
       {notFound && !showZaloError && (
@@ -450,7 +535,7 @@ export default function App() {
             <button
               className="modal-close"
               type="button"
-              aria-label="Đóng"
+              aria-label={t.close}
               onClick={() => setNotFound(null)}
             >
               ×
@@ -459,19 +544,13 @@ export default function App() {
               {notFound.source === "zalo" ? <SearchIcon /> : <AlertShieldIcon />}
             </div>
             <h2 id="not-found-title">
-              {notFound.source === "zalo" ? "Không tìm thấy máy với số Zalo này" : "Không tìm thấy thông tin bảo hành"}
+              {notFound.source === "zalo" ? t.notFoundZaloTitle : t.notFoundManualTitle}
             </h2>
-            {notFound.source === "zalo" ? (
-              <p>
-                Số <strong>{formatPhone(notFound.phone)}</strong> chưa có trong dữ liệu bảo hành. Có thể bạn đã mua bằng
-                số điện thoại khác.
-              </p>
-            ) : (
-              <p>
-                Số <strong>{formatPhone(notFound.phone)}</strong> chưa có trong dữ liệu bảo hành. Kiểm tra lại số đã dùng
-                khi mua máy, hoặc liên hệ OSCAR để được hỗ trợ.
-              </p>
-            )}
+            <p>
+              {notFound.source === "zalo" ? t.notFoundZaloPrefix : t.notFoundManualPrefix}{" "}
+              <strong>{formatPhone(notFound.phone)}</strong>{" "}
+              {notFound.source === "zalo" ? t.notFoundZaloSuffix : t.notFoundManualSuffix}
+            </p>
             <div className="modal-contacts">
               <a
                 className="contact-row"
@@ -481,7 +560,7 @@ export default function App() {
                   callPhone(HOTLINE_SALES);
                 }}
               >
-                <span>Bán hàng</span>
+                <span>{t.sales}</span>
                 {HOTLINE_SALES}
               </a>
               <a
@@ -492,7 +571,7 @@ export default function App() {
                   callPhone(HOTLINE_TECH);
                 }}
               >
-                <span>Kỹ thuật</span>
+                <span>{t.technical}</span>
                 {HOTLINE_TECH}
               </a>
             </div>
@@ -505,10 +584,10 @@ export default function App() {
                   callPhone(HOTLINE_SALES);
                 }}
               >
-                Gọi bán hàng
+                {t.callSales}
               </a>
               <button className="primary" type="button" onClick={handleAnotherNumber}>
-                Nhập số khác
+                {t.anotherNumber}
               </button>
             </div>
           </div>
@@ -521,7 +600,7 @@ export default function App() {
             <button
               className="modal-close"
               type="button"
-              aria-label="Đóng"
+              aria-label={t.close}
               onClick={() => setShowZaloError(false)}
             >
               ×
@@ -529,11 +608,8 @@ export default function App() {
             <div className="modal-icon warn" aria-hidden="true">
               <PhoneOffIcon />
             </div>
-            <h2 id="zalo-error-title">Không lấy được số từ Zalo</h2>
-            <p>
-              Bạn chưa cấp quyền truy cập số điện thoại hoặc Zalo chưa trả về số. Nhập số đã dùng khi mua để tra cứu bảo
-              hành.
-            </p>
+            <h2 id="zalo-error-title">{t.zaloErrorTitle}</h2>
+            <p>{t.zaloErrorBody}</p>
             <div className="modal-actions">
               <button
                 className="secondary"
@@ -543,7 +619,7 @@ export default function App() {
                   useZaloPhone();
                 }}
               >
-                Thử lại
+                {t.retry}
               </button>
               <button
                 className="primary"
@@ -553,7 +629,7 @@ export default function App() {
                   setManualOpen(true);
                 }}
               >
-                Nhập số điện thoại
+                {t.enterPhone}
               </button>
             </div>
           </div>
