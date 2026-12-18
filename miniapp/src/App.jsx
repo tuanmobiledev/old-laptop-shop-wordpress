@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getAccessToken, getPhoneNumber, getUserInfo, openChat } from "zmp-sdk";
+import { getAccessToken, getPhoneNumber, getUserInfo, openChat, openPhone } from "zmp-sdk";
 import oscarLogo from "./assets/oscar-logo.webp";
 import { daysLeft, formatDate, normalizePhone } from "./format.js";
 import { exchangePhone } from "./zalo.js";
@@ -13,6 +13,22 @@ const EMAIL = "maytinhoscar@gmail.com";
 const PHONE_HINT = "Số điện thoại đã dùng khi mua tại cửa hàng.";
 const ZALO_PURPOSE =
   "OSCAR dùng số điện thoại và tên Zalo của bạn để tra cứu bảo hành máy đã mua và hỗ trợ chăm sóc khách hàng.";
+
+function callPhone(number) {
+  const phoneNumber = String(number).replace(/[^\d+]/g, "");
+  const fallback = () => {
+    window.location.href = `tel:${phoneNumber}`;
+  };
+  if (typeof window !== "undefined" && window.ZaloJavaScriptInterface) {
+    try {
+      Promise.resolve(openPhone({ phoneNumber })).catch(fallback);
+      return;
+    } catch {
+      // Fallback to tel: outside Zalo.
+    }
+  }
+  fallback();
+}
 
 async function lookup(params) {
   const query = new URLSearchParams(params).toString();
@@ -168,6 +184,7 @@ export default function App() {
   const [notFound, setNotFound] = useState(null);
   const [showZaloError, setShowZaloError] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [manualFailed, setManualFailed] = useState(false);
 
   const inZalo = typeof window !== "undefined" && Boolean(window.ZaloJavaScriptInterface);
   const showManual = manualOpen || !inZalo;
@@ -245,7 +262,10 @@ export default function App() {
       return;
     }
     setItems(result.items);
-    if (result.items.length === 0) setNotFound({ phone: value, source });
+    if (result.items.length === 0) {
+      if (source === "manual") setManualFailed(true);
+      setNotFound({ phone: value, source });
+    }
   }
 
   function handleAnotherNumber() {
@@ -338,7 +358,7 @@ export default function App() {
               {loading ? "Đang tra cứu…" : "Tra cứu bảo hành"}
             </button>
 
-            {inZalo && (
+            {inZalo && !zaloMeta && !manualFailed && (
               <>
                 <div className="divider">
                   <span>hoặc</span>
@@ -380,11 +400,25 @@ export default function App() {
             </button>
           ) : null}
           <div className="support-contacts">
-            <a className="support-contact" href="tel:0984496260">
+            <a
+              className="support-contact"
+              href="tel:0984496260"
+              onClick={(event) => {
+                event.preventDefault();
+                callPhone(HOTLINE_SALES);
+              }}
+            >
               <span>Bán hàng</span>
               <strong>{HOTLINE_SALES}</strong>
             </a>
-            <a className="support-contact" href="tel:0523755755">
+            <a
+              className="support-contact"
+              href="tel:0523755755"
+              onClick={(event) => {
+                event.preventDefault();
+                callPhone(HOTLINE_TECH);
+              }}
+            >
               <span>Kỹ thuật</span>
               <strong>{HOTLINE_TECH}</strong>
             </a>
@@ -439,17 +473,38 @@ export default function App() {
               </p>
             )}
             <div className="modal-contacts">
-              <a className="contact-row" href="tel:0984496260">
+              <a
+                className="contact-row"
+                href="tel:0984496260"
+                onClick={(event) => {
+                  event.preventDefault();
+                  callPhone(HOTLINE_SALES);
+                }}
+              >
                 <span>Bán hàng</span>
                 {HOTLINE_SALES}
               </a>
-              <a className="contact-row" href="tel:0523755755">
+              <a
+                className="contact-row"
+                href="tel:0523755755"
+                onClick={(event) => {
+                  event.preventDefault();
+                  callPhone(HOTLINE_TECH);
+                }}
+              >
                 <span>Kỹ thuật</span>
                 {HOTLINE_TECH}
               </a>
             </div>
             <div className="modal-actions">
-              <a className="secondary" href="tel:0984496260">
+              <a
+                className="secondary"
+                href="tel:0984496260"
+                onClick={(event) => {
+                  event.preventDefault();
+                  callPhone(HOTLINE_SALES);
+                }}
+              >
                 Gọi bán hàng
               </a>
               <button className="primary" type="button" onClick={handleAnotherNumber}>
