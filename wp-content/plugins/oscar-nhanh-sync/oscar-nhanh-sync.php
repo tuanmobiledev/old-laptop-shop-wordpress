@@ -181,7 +181,7 @@ final class Oscar_Nhanh_Sync {
     }
 
     public static function zalo_phone(WP_REST_Request $r): WP_REST_Response {
-        if (!self::warranty_rate_ok()) {
+        if (!self::warranty_rate_ok('zalo', 12)) {
             return new WP_REST_Response(['error' => 'too_many_requests'], 429);
         }
         $code = is_string($r->get_param('code')) ? $r->get_param('code') : '';
@@ -214,7 +214,7 @@ final class Oscar_Nhanh_Sync {
     }
 
     public static function warranty_lookup(WP_REST_Request $r): WP_REST_Response {
-        if (!self::warranty_rate_ok()) {
+        if (!self::warranty_rate_ok('lookup', 12)) {
             return new WP_REST_Response(['error' => 'too_many_requests'], 429);
         }
         $rawPhone = $r->get_param('phone');
@@ -224,6 +224,9 @@ final class Oscar_Nhanh_Sync {
         }
         if (!preg_match('/^0\d{9}$/', $phone)) {
             return new WP_REST_Response(['error' => 'phone_required'], 400);
+        }
+        if (!self::warranty_rate_ok('phone', 5, $phone)) {
+            return new WP_REST_Response(['error' => 'too_many_requests'], 429);
         }
 
         $items = self::warranty_by_phone($phone);
@@ -254,7 +257,7 @@ final class Oscar_Nhanh_Sync {
     /** Ghi một lượt tra vào bảng log; không làm hỏng phản hồi nếu DB lỗi. */
     private static function log_lookup(array $row): void {
         global $wpdb;
-        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '0');
+        $ip = self::client_ip();
         $ok = $wpdb->insert($wpdb->prefix . 'oscar_warranty_lookups', [
             'created_at' => current_time('mysql'),
             'phone' => (string) $row['phone'],
@@ -294,10 +297,22 @@ final class Oscar_Nhanh_Sync {
         ]);
     }
 
-    private static function warranty_rate_ok(): bool {
-        $key = 'oscar_warranty_rl_' . md5((string) ($_SERVER['REMOTE_ADDR'] ?? '0'));
+    /** IP thật của khách khi chạy sau Cloudflare/reverse proxy. */
+    private static function client_ip(): string {
+        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR'] as $key) {
+            $raw = (string) ($_SERVER[$key] ?? '');
+            $ip = trim(explode(',', $raw)[0]);
+            if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) return $ip;
+        }
+        return '0';
+    }
+
+    /** Giới hạn theo IP (bucket lookup/zalo) hoặc theo SĐT (bucket phone), cửa sổ 10 phút. */
+    private static function warranty_rate_ok(string $bucket, int $limit, string $extra = ''): bool {
+        $subject = $extra !== '' ? $extra : self::client_ip();
+        $key = 'oscar_warranty_rl_' . $bucket . '_' . md5($subject);
         $count = (int) get_transient($key);
-        if ($count >= 10) return false;
+        if ($count >= $limit) return false;
         set_transient($key, $count + 1, 10 * MINUTE_IN_SECONDS);
         return true;
     }
@@ -320,11 +335,14 @@ final class Oscar_Nhanh_Sync {
     }
 
     /** @return array|WP_Error */
-    private static function warranty_by_imei(string $serial, int $soldAt = 0, int $salePrice = 0): array|WP_Error {
+    private static function warranty_by_imei(string $serial, int $soldAt = 0, int $salePrice = 0, string $orderName = ''): array|WP_Error {
         $rows = self::imei_rows($serial);
         if (is_wp_error($rows)) return $rows;
+        if (!$rows && $orderName !== '') {
+            return [self::warranty_item([], $serial, $soldAt, $salePrice, $orderName)];
+        }
         $items = [];
-        foreach ($rows as $row) $items[] = self::warranty_item($row, $serial, $soldAt, $salePrice);
+        foreach ($rows as $row) $items[] = self::warranty_item($row, $serial, $soldAt, $salePrice, $orderName);
         return $items;
     }
 
@@ -356,20 +374,22 @@ final class Oscar_Nhanh_Sync {
             $date = (int) ($order['carrier']['deliveryAt'] ?? 0) ?: (int) ($order['info']['createdAt'] ?? 0);
             foreach ((array) ($order['products'] ?? []) as $product) {
                 $price = (int) ($product['price'] ?? $product['salePrice'] ?? 0);
+                // Tên SP trên đơn hàng là đúng cấu hình khách đã mua tại thời điểm bán.
+                $orderName = trim((string) ($product['name'] ?? ''));
                 $codes = [];
                 if (!empty($product['imei'])) $codes[] = (string) $product['imei'];
-                foreach ((array) ($product['imeiCodes'] ?? []) as $code) {
-                    if (!empty($code['code'])) $codes[] = (string) $code['code'];
+                foreach ((array) ($product['imeiCodes'] ?? []) as $imei) {
+                    if (!empty($imei['code'])) $codes[] = (string) $imei['code'];
                 }
-                foreach (array_unique($codes) as $code) {
-                    $serials[$code] = $serials[$code] ?? ['date' => $date, 'price' => $price];
+                foreach (array_unique($codes) as $serial) {
+                    $serials[$serial] = $serials[$serial] ?? ['date' => $date, 'price' => $price, 'name' => $orderName];
                 }
             }
         }
 
         $items = [];
-        foreach (array_slice($serials, 0, 10, true) as $code => $meta) {
-            $found = self::warranty_by_imei($code, (int) $meta['date'], (int) $meta['price']);
+        foreach (array_slice($serials, 0, 10, true) as $serial => $meta) {
+            $found = self::warranty_by_imei((string) $serial, (int) $meta['date'], (int) $meta['price'], (string) ($meta['name'] ?? ''));
             if (is_wp_error($found)) continue;
             foreach ($found as $item) $items[] = $item;
         }
@@ -379,8 +399,9 @@ final class Oscar_Nhanh_Sync {
     /**
      * @param int $soldAt Timestamp ngày bán nếu biết từ đơn hàng.
      * @param int $salePrice Giá bán thực tế trên đơn hàng.
+     * @param string $orderName Tên/cấu hình SP trên đơn hàng (ưu tiên hơn tên SP hiện tại bên Nhanh).
      */
-    private static function warranty_item(array $row, string $serial, int $soldAt = 0, int $salePrice = 0): array {
+    private static function warranty_item(array $row, string $serial, int $soldAt = 0, int $salePrice = 0, string $orderName = ''): array {
         $warranty = (array) ($row['warranty'] ?? []);
         $months = (int) ($warranty['month'] ?? 0);
         $until = self::warranty_date((string) ($warranty['expiredDate'] ?? ''));
@@ -399,7 +420,7 @@ final class Oscar_Nhanh_Sync {
 
         return [
             'serial' => (string) ($row['imei'] ?? $serial),
-            'product' => (string) ($row['product']['name'] ?? ''),
+            'product' => $orderName !== '' ? $orderName : (string) ($row['product']['name'] ?? ''),
             'boughtAt' => $bought ? wp_date('Y-m-d', $bought) : '',
             'months' => $months,
             'warrantyUntil' => $until,

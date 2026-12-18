@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { getAccessToken, getPhoneNumber, getUserInfo, openChat } from "zmp-sdk";
+import oscarLogo from "./assets/oscar-logo.webp";
 import { daysLeft, formatDate, normalizePhone } from "./format.js";
 import { exchangePhone } from "./zalo.js";
 
 const API_BASE = (import.meta.env.VITE_API_BASE || "https://maytinhthuduc.com").replace(/\/$/, "");
 const OA_ID = import.meta.env.VITE_ZALO_OA_ID || "";
-const HOTLINE = "0984.496.260";
+const HOTLINE_SALES = "0984.496.260";
+const HOTLINE_TECH = "0523.755.755";
 const EMAIL = "maytinhoscar@gmail.com";
 
 const PHONE_HINT = "Số điện thoại đã dùng khi mua tại cửa hàng.";
@@ -108,8 +110,10 @@ export default function App() {
   const [zaloMeta, setZaloMeta] = useState(null);
   const [showPolicy, setShowPolicy] = useState(false);
   const [showNotFound, setShowNotFound] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
 
   const inZalo = typeof window !== "undefined" && Boolean(window.ZaloJavaScriptInterface);
+  const showManual = manualOpen || !inZalo;
 
   async function useZaloPhone() {
     if (loading || zaloStatus === "trying") return;
@@ -136,6 +140,7 @@ export default function App() {
       setPhone(value);
       setZaloMeta({ phone: value, id, name });
       setZaloStatus("done");
+      setManualOpen(false);
       setSearched(value);
       setLoading(true);
       const result = await lookup({ phone: value, source: "zalo", zalo_user_id: id, display_name: name });
@@ -147,6 +152,7 @@ export default function App() {
       }
     } catch {
       setZaloStatus("failed");
+      setManualOpen(true);
     }
   }
 
@@ -196,6 +202,7 @@ export default function App() {
   return (
     <main className="app">
       <section className="hero">
+        <img className="brand-logo" src={oscarLogo} alt="OSCAR - Laptop Thủ Đức" />
         <span className="eyebrow">
           <ShieldIcon /> Laptop OSCAR Thủ Đức
         </span>
@@ -204,48 +211,63 @@ export default function App() {
       </section>
 
       <form className="card form" onSubmit={onSubmit}>
-        {inZalo && (
+        {inZalo && !showManual && (
           <div className="zalo-block">
             <p className="hint">{ZALO_PURPOSE}</p>
             <button
-              className="secondary zalo-btn"
+              className="primary zalo-btn"
               type="button"
               onClick={useZaloPhone}
               disabled={loading || zaloStatus === "trying"}
             >
               {zaloStatus === "trying" ? "Đang lấy số từ Zalo…" : "Dùng số điện thoại Zalo của tôi"}
             </button>
-            {zaloStatus === "failed" && (
-              <p className="hint">Bạn chưa cấp quyền hoặc chưa lấy được số từ Zalo. Nhập số điện thoại bên dưới để tra bảo hành.</p>
-            )}
-            <div className="divider">
-              <span>hoặc nhập tay</span>
-            </div>
           </div>
         )}
 
-        <label htmlFor="lookup">Số điện thoại</label>
-        <input
-          id="lookup"
-          name="phone"
-          value={phone}
-          onChange={(event) => setPhone(event.target.value)}
-          placeholder="Ví dụ: 0984496260"
-          inputMode="tel"
-          autoComplete="tel"
-        />
-        <p className="hint">{PHONE_HINT}</p>
+        {showManual && (
+          <>
+            {inZalo && zaloStatus === "failed" && (
+              <div className="zalo-block">
+                <p className="hint">Bạn chưa cấp quyền hoặc chưa lấy được số từ Zalo. Nhập số điện thoại bên dưới để tra bảo hành.</p>
+                <button
+                  className="secondary zalo-btn"
+                  type="button"
+                  onClick={useZaloPhone}
+                  disabled={loading || zaloStatus === "trying"}
+                >
+                  {zaloStatus === "trying" ? "Đang lấy số từ Zalo…" : "Thử lại với số điện thoại Zalo"}
+                </button>
+                <div className="divider">
+                  <span>hoặc nhập tay</span>
+                </div>
+              </div>
+            )}
 
-        <button className="primary" type="submit" disabled={loading}>
-          {loading ? "Đang tra cứu…" : "Tra cứu bảo hành"}
-        </button>
+            <label htmlFor="lookup">Số điện thoại</label>
+            <input
+              id="lookup"
+              name="phone"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              placeholder="Ví dụ: 0984496260"
+              inputMode="tel"
+              autoComplete="tel"
+            />
+            <p className="hint">{PHONE_HINT}</p>
+
+            <button className="primary" type="submit" disabled={loading}>
+              {loading ? "Đang tra cứu…" : "Tra cứu bảo hành"}
+            </button>
+          </>
+        )}
 
         <div aria-live="polite">
           {error && <p className="alert alert-error">{error}</p>}
           {items && items.length === 0 && (
             <div className="alert alert-empty">
               <strong>Không tìm thấy thông tin bảo hành.</strong>
-              <p>Kiểm tra lại số điện thoại. Nếu vẫn không thấy, gọi hotline {HOTLINE}.</p>
+              <p>Kiểm tra lại số điện thoại. Nếu vẫn không thấy, gọi bán hàng {HOTLINE_SALES} hoặc kỹ thuật {HOTLINE_TECH}.</p>
             </div>
           )}
           {items && items.length > 0 && (
@@ -263,12 +285,15 @@ export default function App() {
         <p>Gửi serial và tình trạng máy qua Zalo OA để cửa hàng kiểm tra, hoặc gọi trực tiếp trong giờ mở cửa 08:00–20:00.</p>
         <div className="support-actions">
           {OA_ID ? (
-            <button className="secondary" type="button" onClick={openSupport}>
+            <button className="secondary support-oa" type="button" onClick={openSupport}>
               <ChatIcon /> Nhắn Zalo OA
             </button>
           ) : null}
-          <a className="secondary" href={`tel:${HOTLINE.replace(/\./g, "")}`}>
-            Gọi {HOTLINE}
+          <a className="secondary" href="tel:0984496260">
+            Bán hàng: {HOTLINE_SALES}
+          </a>
+          <a className="secondary" href="tel:0523755755">
+            Kỹ thuật: {HOTLINE_TECH}
           </a>
         </div>
       </section>
@@ -280,10 +305,11 @@ export default function App() {
         </button>
         {showPolicy && (
           <div className="policy-box">
+            <strong>Chính sách dữ liệu của Tra cứu bảo hành Laptop Oscar (OSCAR - maytinhthuduc.com)</strong>
             <p>
               Khi bạn đồng ý chia sẻ số điện thoại và tên Zalo, OSCAR lưu các thông tin này để tra cứu bảo hành,
               liên hệ hỗ trợ và chăm sóc khách hàng, tối đa 24 tháng. Không dùng cho mục đích khác, không chia sẻ
-              cho bên thứ ba. Bạn có thể yêu cầu xoá qua hotline {HOTLINE} hoặc email {EMAIL}.
+              cho bên thứ ba. Bạn có thể yêu cầu xoá qua hotline {HOTLINE_SALES}, {HOTLINE_TECH} hoặc email {EMAIL}.
             </p>
           </div>
         )}
@@ -296,12 +322,22 @@ export default function App() {
             <h2 id="not-found-title">Không tìm thấy thông tin bảo hành</h2>
             <p>
               Số điện thoại {searched ? <strong>{searched}</strong> : "này"} chưa có trong dữ liệu bảo hành.
-              Kiểm tra lại số đã dùng khi mua máy, hoặc gọi hotline {HOTLINE} để được hỗ trợ.
+              Kiểm tra lại số đã dùng khi mua máy, hoặc gọi bán hàng {HOTLINE_SALES} / kỹ thuật {HOTLINE_TECH}.
             </p>
             <div className="modal-actions">
-              <a className="secondary" href={`tel:${HOTLINE.replace(/\./g, "")}`}>
-                Gọi {HOTLINE}
+              <a className="secondary" href="tel:0984496260">
+                Gọi bán hàng
               </a>
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => {
+                  setShowNotFound(false);
+                  setManualOpen(true);
+                }}
+              >
+                Nhập số khác
+              </button>
               <button className="primary" type="button" onClick={() => setShowNotFound(false)}>
                 Đã hiểu
               </button>

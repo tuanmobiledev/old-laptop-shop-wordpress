@@ -38,5 +38,5 @@ Server WordPress phải trả `Access-Control-Allow-Origin` cho domain Mini App.
 
 ## Giới hạn
 
-- Nhập tay SĐT cho phép dò số. API đã giới hạn 10 request / 10 phút / IP và không trả thông tin khách.
+- API giới hạn 12 request / 10 phút / IP, 12 request / 10 phút / IP cho đổi SĐT Zalo và 5 lượt / 10 phút / SĐT; không trả thông tin khách. Ưu tiên lấy SĐT Zalo, ẩn nhập tay tới khi thất bại hoặc khách chọn nhập số khác.
 - Nhanh phải có `warranty.month` hoặc `warranty.expiredDate` cho IMEI; thiếu thì app hiện "Chưa có hạn bảo hành".
